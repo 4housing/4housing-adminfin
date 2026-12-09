@@ -3307,7 +3307,7 @@ function cuyGuia(){
       + '<li>Si aparece «Borrar N ARS/USD viejos»: son cotizaciones que una versión anterior copió y ya no se usan; se pueden borrar.</li>'
       + '<li>La conciliación es en la moneda de cada banco (UYU / USD); las cotizaciones se usan para el asiento en Tango, que va todo en pesos argentinos (PES).</li></ul>')
     + guiaSec('Proveedores, Clientes y Plan de cuentas', '<ul>'
-      + '<li><b>Proveedores</b>: diccionario con código Tango y RUT (ambos únicos). «Importar del Excel» o «Nuevo proveedor». Abajo se listan los comprobantes de proveedores que no están en el diccionario → «Agregar al diccionario».</li>'
+      + '<li><b>Proveedores</b>: diccionario con código y RUT (ambos únicos; el RUT se guarda solo con dígitos). «Importar del Excel» o «Nuevo proveedor». Se <b>comparte con Compras</b>: un proveedor nuevo acá se crea solo en Compras (país Uruguay) y los que se cargan en Compras con país Uruguay aparecen acá; si se corrige el RUT de un lado, se corrige del otro. La base <b>no deja duplicados</b>: si el código o el RUT ya existen, el mensaje dice cuál es. Abajo se listan los comprobantes de proveedores que no están en el diccionario → «Agregar al diccionario».</li>'
       + '<li><b>Clientes</b>: igual; contrapartida por defecto 41000001.</li>'
       + '<li><b>Plan de cuentas</b>: las cuentas que usa la app para armar los asientos (bancos, cajas, Proveedores, IVA, gastos bancarios, diferencia de cambio). La cuenta de gasto de cada factura se elige en Comprobantes.</li></ul>')
     + guiaSec('Quién puede hacer qué', 'Se define en el portal → Usuarios, sección «Contabilidad UY». Con «Editar» se carga y modifica; con «Ver» solo se consulta y se exporta.');
@@ -4918,7 +4918,7 @@ function cuyRenderProv(){
   TABLAS.prov = { cols, base: () => CUY.provs };
   const f = tablaFiltrar('prov', cols, CUY.provs, p => [p.codigo, p.nombre, p.rut, p.banco].join(' '));
   $main.innerHTML = cuyTabs()
-    + '<div class="meta-bar">Diccionario de proveedores de Uruguay: al cargar un comprobante, el nombre, el código o el RUT completan lo demás. El código es el que va en los asientos (leyenda) y en Comprobantes → Código proveedor.</div>'
+    + '<div class="meta-bar">Diccionario de proveedores de Uruguay: al cargar un comprobante, el nombre, el código o el RUT completan lo demás. El código es el que va en los asientos (leyenda) y en Comprobantes → Código proveedor. Se comparte con Compras (código y RUT): lo que se carga acá aparece allá con la etiqueta «Uruguay» y al revés.</div>'
     + (fuera.length ? '<div class="card" style="margin-bottom:16px">' + cardH('Comprobantes con proveedor fuera del diccionario (' + fuera.length + ')', 'Sin código, o con un código que no está acá. Agregá el proveedor o corregí el código en el comprobante.')
         + '<div class="hist" style="max-height:200px;padding:0 14px 10px">' + fuera.map(r => '<div class="it">' + fmtFecha(r.fecha) + ' · ' + esc(r.proveedor || '') + ' · ' + esc(r.serie_numero || '') + ' · código: <b>' + esc(r.proveedor_cod || '(vacío)') + '</b>'
           + (SP.editar ? ' <button class="btn ghost sm" data-pv-desde="' + esc(r.id) + '">Agregar al diccionario</button>' : '') + '</div>').join('') + '</div></div>' : '')
