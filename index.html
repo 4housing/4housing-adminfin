@@ -1070,6 +1070,29 @@ function tarRenderAyuda(tabs){
       + '<div class="nota">⚠ <b>Fechas cargadas a mano.</b> Siempre se propone la fecha del día. Si se pone otra, la app avisa y deja un comentario automático en la tarea («⚠ Fecha distinta a la del día … cargado el … por …»), para poder auditarlo. Se cuenta la fecha cargada.</div>'
       + '<h4>A tiempo o fuera de término</h4><ul><li>A tiempo = la fecha de cumplimiento es igual o anterior al vencimiento. En impuestos: presentado y pagado hasta el vto, y registrado hasta vto + 2 hábiles.</li>'
       + '<li>En las tablas, «tarde» indica que se cumplió fuera de término.</li></ul>')
+    + sec('Todas las tareas: cómo se lee', '<ul>'
+      + '<li>Arriba, el tipo (con la cantidad): <b>Cierre de mes</b>, <b>Impuestos</b>, <b>Proveedores</b> y <b>Tareas varias</b>.</li>'
+      + '<li><b>Ver</b>: Todas · <b>Las mías</b> (asignadas a mí, de las que soy responsable o que pago) · <b>Creadas por mí</b> · <b>Delegadas</b> (soy responsable pero las hace otra persona).</li>'
+      + '<li><b>Estado</b>: <b>Abiertas</b> (pendientes y en gestión) · <b>Hechas</b> · <b>Todas</b>.</li>'
+      + '<li>Columnas: Tarea, Asignada por, Asignada a, Responsable («la misma» si es quien la hace), Fecha, Mes, Vence (en rojo y «vencida» si pasó), Estado (con «tarde» si se cumplió fuera de término) y «Abrir».</li>'
+      + '<li>Estados: <span class="badge b-ambar">Pendiente</span> → <span class="badge b-azul">En gestión</span> → <span class="badge b-verde">Cumplido</span>. En impuestos y proveedores el cumplido se llama «Registrado» o «Pagado» según el paso.</li></ul>')
+    + sec('Crear una tarea puntual', '<p>Para algo que no se repite todos los meses (si se repite, va en Tareas fijas).</p><ol>'
+      + '<li>«Nueva tarea puntual» (arriba a la derecha; lo ve quien tiene permiso de <b>Editar</b> en Tareas).</li>'
+      + '<li>Completar <b>Título</b> y <b>Asignar a</b> (obligatorios). Opcionales: <b>Fecha</b>, <b>Vencimiento</b> (no puede ser anterior a la fecha), <b>Descripción</b> y <b>Adjuntos</b>.</li>'
+      + '<li>«Crear tarea». Al crearla, la persona a la que se la asignás queda también como responsable. Le aparece en «Las mías».</li></ol>'
+      + '<p>«Agregar tarea al mes» (en Tareas del mes) es lo mismo pero además pide la <b>Lista</b>: la tarea cuenta para el avance y el cierre de ese mes.' + sup + '</p>')
+    + sec('Abrir una tarea: qué se puede hacer', '<p>Con «Abrir» en cualquier tabla se ve el detalle:</p><ul>'
+      + '<li><b>Estado</b> y <b>Cumplido el</b> (ver «Cómo se cumple una tarea»). Pueden cambiarlo quien la tiene asignada, el responsable y supervisión.</li>'
+      + '<li><b>Comentarios</b>: escribir y «Comentar». Quedan con usuario, fecha y hora; la app también deja comentarios automáticos (transferencias, fechas cargadas a mano).</li>'
+      + '<li><b>Adjuntos</b>: «Subir» archivos; el quitar un archivo lo puede hacer quien lo subió o supervisión.</li>'
+      + '<li><b>Editar</b>: título, a quién está asignada, fechas, responsable y descripción. En tareas puntuales lo hace quien la creó o es responsable; en tareas de un mes (con lista), supervisión.</li>'
+      + '<li><b>↪ Transferir</b>: pasa la tarea a otra persona con una nota opcional (queda el comentario «transfirió la tarea a …»). El <b>responsable no cambia</b> y la sigue viendo en «Delegadas». Si no sos el responsable ni quien la creó, después de transferirla ya no la ves.</li>'
+      + '<li><b>Eliminar</b>' + sup + ': archiva la tarea con sus comentarios y adjuntos en «Historial y eliminadas», desde donde se puede <b>↺ Restaurar</b>.</li></ul>')
+    + sec('Tareas del mes: qué muestra', '<ul>'
+      + '<li>Primera vez: «Abrir mes» (se elige el mes de cierre a abrir; las tareas vencen según la plantilla).' + sup + '</li>'
+      + '<li>Cuadros de <b>avance por lista</b> y <b>por responsable</b> (cumplidas / total; el vto de pago cuenta a quien paga) y <b>evolución mensual</b> (% cumplidas a tiempo; * = mes abierto; clic para ver ese mes).</li>'
+      + '<li>Selector de mes para mirar uno anterior; los meses cerrados dicen «cerrado».</li>'
+      + '<li>Botones' + sup + ': «Revisar plantilla», «Generar tareas de <i>mes</i>», «Agregar tarea al mes», «Cerrar <i>mes</i>». En un mes abierto se puede <b>ajustar la fecha de una tarea solo para ese mes</b> (sin tocar la plantilla).</li></ul>')
     + sec('Plantilla en Excel', '<ol>'
       + '<li>En ' + ir('fijas', 'Tareas fijas') + ' → <b>Exportar Excel</b>. Trae una hoja «Instrucciones».</li>'
       + '<li>Cambiar en la hoja «Plantilla»: responsable (mail), tipo (Día / Hábil), día, mes (Siguiente / Mismo), activa (Sí / No), detalle, orden.</li>'
