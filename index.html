@@ -2461,7 +2461,15 @@ function cuyPesos(r, k){
 // Las observaciones son comentarios: no pintan la fila por sí solas.
 const cuyARevisar = r => r.a_revisar === true;
 const cuyHayRev = () => !CUY.lista.length || ('a_revisar' in CUY.lista[0]);   // ¿ya existe la columna? (sin filas, se asume que sí)
-const cuyRevisar = r => cuyTcPend(r) || cuyARevisar(r);
+// Control «FAC sin OG»: desde el 01/12/2026, toda factura que se paga desde Santander UY tiene que entrar por una OG de Compras
+// (OG con «Se paga desde: Santander UY» → botón UY → pedido de transferencia). Así Compras ve el gasto. No aplica a lo anterior a esa fecha,
+// a lo pagado en efectivo, ni a N/C, aportes BPS y anuladas. El origen sale del vínculo pedido ↔ comprobante (CUY.ogMap) o, si no se pudo leer,
+// del concepto que arma la base («OG n · transferencia pedida por Compras»).
+const CUY_OG_DESDE = '2026-12-01';
+const cuyDeOG = r => { const o = (CUY.ogMap || {})[r.id]; if (o) return o; const m = /^OG\s+(\S+)\s+·\s+transferencia pedida por Compras/i.exec(r.concepto || ''); return m ? m[1] : ''; };
+const cuySinOG = r => String(r.fecha || '').slice(0, 10) >= CUY_OG_DESDE && !cuyEsEfectivo(r.cuenta) && !['ANULADA', 'N/C'].includes(r.estado_pago)
+  && !/cr[eé]dito|bps/i.test(r.tipo_cfe || '') && !cuyDeOG(r);
+const cuyRevisar = r => cuyTcPend(r) || cuyARevisar(r) || cuySinOG(r);
 function fmtUYU(v){ return v == null ? '—' : '$U ' + fmtNum(v); }
 function fmtTC(v){ return v == null ? '—' : (+v).toLocaleString('es-AR', { minimumFractionDigits:3, maximumFractionDigits:4 }); }
 function fmtPeriodo(p){ const t = String(p || ''); return /^\d{6}$/.test(t) ? t.slice(0,4) + '-' + t.slice(4) : (t || ''); }
@@ -2476,6 +2484,9 @@ async function cuyCargar(){
     else { CUY.movErr = ''; CUY.movs = extra[0]; CUY.plan = {}; extra[1].forEach(p => { CUY.plan[p.clave] = p; }); }
     // Aplicaciones pago ↔ factura (pagos parciales): sql/2026-10_contabilidad_uy_aplicaciones.sql
     if (!CUY.movErr) { try { CUY.apl = await selTodo(CUY_APL_T, '*', 'id'); } catch (e) { CUY.movErr = 'aplicaciones: ' + (e.message || e) + ' — falta correr sql/2026-10_contabilidad_uy_aplicaciones.sql'; } }
+    // Vínculo pedido de Compras ↔ comprobante (para el control «FAC sin OG»); opcional: si no se puede leer, se usa el concepto
+    CUY.ogMap = {};
+    try { (await selTodo('compras_solicitudes_pago', 'id,tipo,estado,cuy_comprobante_id,og_numero,og_id', 'id')).forEach(x => { if (x.tipo === 'transferencia_uy' && x.cuy_comprobante_id && x.estado !== 'Cancelada') CUY.ogMap[x.cuy_comprobante_id] = String(x.og_numero || x.og_id || '?'); }); } catch (e) { console.warn('ogMap', e.message || e); }
     await Promise.all([cuyCargarDic(), cuyCargarCot()]);
     // Diccionario de proveedores UY (sql/2026-10_contabilidad_uy_proveedores.sql): opcional
     try { CUY.provs = (await selTodo(CUY_PROV_T, '*', null)).sort((a,b) => String(a.codigo).localeCompare(String(b.codigo))); CUY.provErr = ''; }
@@ -2534,6 +2545,9 @@ function cuyCols(){
         const pagos = cuyAplDeComp(r.id).map(a => { const m = CUY.movs.find(x => x.id === a.movimiento_id); return m ? '<div class="muted">' + esc(m.cuenta) + ' ' + fmtFecha(m.fecha) + ' · ' + fmtMon(cuyAplImporte(a), cuyCta(m.cuenta).mon) + '</div>' : ''; }).join('');
         return '<span class="badge ' + (e === 'Con movimiento' ? 'b-verde' : e === 'Pagado de más' ? 'b-rojo' : (e === 'Sin movimiento' || e === 'Pago parcial') ? 'b-ambar' : 'b-gris') + '">' + esc(e) + '</span>'
           + (e === 'Pago parcial' || e === 'Pagado de más' ? '<div class="muted">saldo ' + fmtMon(cuySaldoFac(r), mon) + '</div>' : '') + pagos; } },
+    { id:'og', t:'Origen', v:r => cuyDeOG(r) ? 'Compras (OG)' : cuySinOG(r) ? 'Sin OG' : 'No aplica', s:r => cuyDeOG(r) ? 'a' + cuyDeOG(r) : cuySinOG(r) ? '0' : 'z',
+      td:r => cuyDeOG(r) ? '<span class="badge b-azul" style="white-space:nowrap">OG ' + esc(cuyDeOG(r)) + '</span>'
+        : cuySinOG(r) ? '<span class="badge b-ambar" title="Desde el 01/12/2026 las facturas que se pagan desde Santander UY tienen que entrar por una OG de Compras">Sin OG</span>' : '<span class="muted">—</span>' },
     { id:'rel', t:'Doc. relacionado', s:r => r.doc_relacionado || '', td:r => esc(r.doc_relacionado || '—') },
     { id:'obs', t:'Observaciones', v:r => String(r.observaciones || '').trim() ? 'Con observaciones' : 'Sin observaciones', cls:'wrap', td:r => (cuyARevisar(r) ? '<span class="badge b-ambar" title="Alguien tiene que responder o hacer algo con este comprobante">⚑ Requiere acción</span> ' : '') + esc(r.observaciones || '') },
     { id:'rev', t:'Acción', v:r => cuyARevisar(r) ? 'Requiere acción' : 'Sin acción pendiente', td:r => cuyARevisar(r) ? '<b class="warn">⚑</b>' : '' },
@@ -2556,14 +2570,14 @@ function cuyRenderComp(){
 
   const { cols, filas } = cuyFiltradas();
   const suma = k => filas.reduce((a,r) => a + (cuyPesos(r,k) || 0), 0);
-  const sinTc = filas.filter(cuyTcPend).length, conObs = filas.filter(r => String(r.observaciones || '').trim()).length, aRev = filas.filter(cuyARevisar).length;
+  const sinOg = filas.filter(cuySinOG).length, sinTc = filas.filter(cuyTcPend).length, conObs = filas.filter(r => String(r.observaciones || '').trim()).length, aRev = filas.filter(cuyARevisar).length;
   const usd = filas.filter(cuyEsUSD).reduce((a,r) => a + (cuyNum(r.total_usd) || 0), 0);
   const parcial = sinTc ? '<span class="warn">Total parcial: ' + sinTc + ' en USD sin TC no suman</span>' : 'Todos los comprobantes con TC';
   const kpis = '<div class="kpi-grid">'
     + '<div class="kpi"><div class="kpi-label">Total en pesos</div><div class="kpi-value">' + fmtUYU(suma('total')) + '</div><div class="kpi-sub">' + parcial + '</div></div>'
     + '<div class="kpi"><div class="kpi-label">IVA compras</div><div class="kpi-value">' + fmtUYU(suma('iva')) + '</div><div class="kpi-sub">Neto ' + fmtUYU(suma('neto')) + '</div></div>'
     + '<div class="kpi"><div class="kpi-label">Subtotal USD</div><div class="kpi-value">US$ ' + fmtNum(usd) + '</div><div class="kpi-sub">Facturas en dólares (la N/C netea la anulada)</div></div>'
-    + '<div class="kpi"><div class="kpi-label">Para revisar</div><div class="kpi-value' + ((sinTc || aRev) ? ' warn' : '') + '">' + filas.filter(cuyRevisar).length + '</div><div class="kpi-sub">' + sinTc + ' TC pendiente' + (sinTc === 1 ? '' : 's') + ' · ' + aRev + ' requiere' + (aRev === 1 ? '' : 'n') + ' acción · ' + conObs + ' con comentarios'
+    + '<div class="kpi"><div class="kpi-label">Para revisar</div><div class="kpi-value' + ((sinTc || aRev || sinOg) ? ' warn' : '') + '">' + filas.filter(cuyRevisar).length + '</div><div class="kpi-sub">' + sinTc + ' TC pendiente' + (sinTc === 1 ? '' : 's') + ' · ' + aRev + ' requiere' + (aRev === 1 ? '' : 'n') + ' acción · ' + (sinOg ? '<span class="warn">' + sinOg + ' sin OG</span> · ' : '') + conObs + ' con comentarios'
     +   (sinCta.length ? ' · <span class="warn">' + sinCta.length + ' sin cuenta contable</span>' : '') + '</div></div>'
     + '</div>';
   const iN = cols.findIndex(c => c.id === 'neto');
@@ -3143,6 +3157,8 @@ function cuyMovEstado(m){
   return 'Sin factura';
 }
 const CUY_A_REVISAR = ['Sin factura', 'Diferencia', 'Sin espejo', 'Sin clasificar'];
+// Pago desde Santander vinculado a una factura sin OG (control «FAC sin OG», ver cuySinOG)
+const cuyMovSinOG = m => +m.importe < 0 && (m.tipo === 'pago' || m.tipo === 'otro') && !cuyEsEfectivo(m.cuenta) && cuyCompDeMov(m.id).some(cuySinOG);
 function cuyMovsDe(cn){
   return CUY.movs.filter(m => m.cuenta === cn)
     .sort((a,b) => String(a.fecha).localeCompare(String(b.fecha)) || String(a.id).localeCompare(String(b.id), 'es', { numeric:true }));
@@ -3175,6 +3191,7 @@ function cuyGuia(){
       + '<li>El <b>TC</b> y la <b>cuenta contable</b> se editan directo en la tabla (Enter o salir del campo para guardar). «Completar N cuentas sugeridas» completa las que la app puede deducir.</li>'
       + '<li>Las <b>N/C</b> van en negativo y toman la fecha y el TC de la factura que anulan (se relacionan en «Doc. relacionado»). Para que una factura anulada y su N/C neteen, cargales el mismo TC.</li>'
       + '<li>Si falta el TC de una factura en US$, la fila queda amarilla, no suma y el total dice «Total parcial».</li>'
+      + '<li><b>Origen / «Sin OG»</b> (control desde el <b>01/12/2026</b>): toda factura que se paga desde Santander UY tiene que entrar por una OG de Compras (OG con «Se paga desde: Santander UY» → botón UY), para que Compras vea el gasto. La columna <b>Origen</b> muestra «OG n» cuando vino de Compras y <b>«Sin OG»</b> (fila amarilla, suma en «Para revisar») cuando se cargó a mano. No aplica a facturas anteriores a esa fecha, pagadas en efectivo, N/C, aportes BPS ni anuladas. Se resuelve cargando el pedido desde la OG de Compras; hoy no hay forma de «justificar» una excepción.</li>'
       + '<li><b>Requiere acción</b>: tildalo en el comprobante cuando alguien tenga que responder o hacer algo (queda la fila en amarillo y suma en «Para revisar»); destildalo al resolverlo. Los comentarios van en Observaciones.</li>'
       + '<li><b>Importar Excel</b> (arriba): sirve el mismo formato que baja «Exportar Excel» (Fecha, Proveedor, RUT emisor, Serie / N°, Moneda, Neto, IVA, Total, TC, Estado de pago, Cuenta, Fecha de pago…); las columnas Fecha y Serie / N° son obligatorias. «Exportar Excel» baja lo que estás viendo con los filtros.</li>'
       + '<li>Buscador, filtro ▾ por columna y orden por título, como en el resto de las tablas.</li>'
@@ -3185,6 +3202,7 @@ function cuyGuia(){
       + '<li><b>Conciliar automático</b>: propone pares movimiento ↔ factura por importe igual y fechas cercanas → «Conciliar N».</li>'
       + '<li>En cada movimiento: <b>Facturas</b> para vincularlo a una o varias facturas (admite pagos parciales) o <b>Es gasto bancario</b> (comisiones: sin factura, el respaldo es el extracto; quedan siempre con rubro <b>K) ESTRUCTURA</b>; <b>R) FINANCIERO</b> es solo para transferencias entre cuentas propias: cambio de moneda, retiro banco → caja). También editar y eliminar.</li>'
       + '<li><b>Movimiento</b> para cargar a mano (cambio de moneda, retiro banco → caja, etc.) y <b>Factura pagada en efectivo</b> en Efectivo.</li>'
+      + '<li><b>Pago sin OG</b> (control desde el 01/12/2026): un pago desde Santander vinculado a una factura que no pasó por una OG de Compras queda con la etiqueta «Pago sin OG», fila amarilla y suma en «Para revisar». No cambia el estado «Conciliado» ni el cierre del mes.</li>'
       + '<li><b>Corregir importes</b> (aviso amarillo): aparece si hay pagos de facturas en otra moneda que quedaron con el importe sin convertir a la moneda de la cuenta.</li>'
       + '<li><b>Exportar conciliación</b> baja el Excel de la cuenta.</li></ul>'
       + '<h4>Estado de cada movimiento</h4><table><tr><th>Estado</th><th>Qué quiere decir</th></tr>'
@@ -3299,7 +3317,7 @@ function cuyRenderConc(g){
   const totPag = r2(-pagos.reduce((a,m) => a + (+m.importe || 0), 0)), difFP = r2(totFac - totPag);
   const gastos = r2(-movs.filter(m => m.tipo === 'gasto_bancario').reduce((a,m) => a + (+m.importe || 0), 0));
   const sinFac = movs.filter(m => cuyMovEstado(m) === 'Sin factura').length, conDif = movs.filter(m => cuyMovEstado(m) === 'Diferencia').length;
-  const otrosRev = movs.filter(m => ['Sin espejo','Sin clasificar'].includes(cuyMovEstado(m))).length;
+  const otrosRev = movs.filter(m => ['Sin espejo','Sin clasificar'].includes(cuyMovEstado(m))).length, pagosSinOG = movs.filter(cuyMovSinOG).length;
   const facSinMov = facs.filter(r => ['Sin movimiento','Pago parcial','Pagado de más'].includes(cuyCompConc(r)));
   const ok = v => Math.abs(v) <= 0.01;
 
@@ -3310,7 +3328,7 @@ function cuyRenderConc(g){
     +   '<div class="kpi-sub">' + (!ultimo ? 'Cargá el saldo ' + (ef ? 'del arqueo' : 'del extracto') + ' de cada mes en "Cierres mensuales"' : (ok(ultimo.dif) ? '<span style="color:#4f8a53">✓ Saldo coincide (' + fmtMon(ultimo.ext, mon) + ')</span>' : '<span class="warn">Diferencia ' + fmtMon(ultimo.dif, mon) + '</span>'))
     +   (ultimo && ultimo.pend ? ' · <span class="warn">' + ultimo.pend + ' sin justificar</span>' : '') + '</div></div>'
     + '<div class="kpi"><div class="kpi-label">Facturas pagadas vs pagos</div><div class="kpi-value' + (ok(difFP) ? '' : ' warn') + '">' + fmtMon(difFP, mon) + '</div><div class="kpi-sub">Facturas ' + fmtMon(totFac, mon) + ' · pagos ' + (ef ? 'de caja ' : 'en extracto ') + fmtMon(totPag, mon) + (facSinTc ? ' · <span class="warn">' + facSinTc + ' sin TC</span>' : '') + '</div></div>'
-    + '<div class="kpi"><div class="kpi-label">Para revisar</div><div class="kpi-value' + ((sinFac || conDif || otrosRev || facSinMov.length) ? ' warn' : '') + '">' + (sinFac + conDif + otrosRev + facSinMov.length) + '</div><div class="kpi-sub">' + sinFac + ' pagos sin factura · ' + conDif + ' con diferencia · ' + otrosRev + ' cambios sin espejo / sin clasificar · ' + facSinMov.length + ' facturas sin movimiento</div></div>'
+    + '<div class="kpi"><div class="kpi-label">Para revisar</div><div class="kpi-value' + ((sinFac || conDif || otrosRev || facSinMov.length || pagosSinOG) ? ' warn' : '') + '">' + (sinFac + conDif + otrosRev + facSinMov.length + pagosSinOG) + '</div><div class="kpi-sub">' + sinFac + ' pagos sin factura · ' + conDif + ' con diferencia · ' + otrosRev + ' cambios sin espejo / sin clasificar · ' + facSinMov.length + ' facturas sin movimiento' + (pagosSinOG ? ' · <span class="warn">' + pagosSinOG + ' pagos de facturas sin OG</span>' : '') + '</div></div>'
     + '</div>';
 
   const nsM = 'cmov_' + g, nsF = 'cfac_' + g;
@@ -3331,6 +3349,7 @@ function cuyRenderConc(g){
       { id:'eqs', t:'Saldo ' + (mon === 'USD' ? '$U' : 'US$'), cls:'num', td:m => fmtMon(saldoEq[m.id], mon === 'USD' ? 'UYU' : 'USD') } ] : []),
     { id:'est', t:'Conciliación', v:cuyMovEstado, td:m => { const e = cuyMovEstado(m), d = cuyMovDif(m), cs = cuyCompDeMov(m.id), es = CUY_ESP[m.id];
         return '<span class="badge ' + (CUY_EST_BADGE[e] || 'b-gris') + '">' + esc(e) + '</span>'
+          + (cuyMovSinOG(m) ? '<div><span class="badge b-ambar" title="La factura pagada con este movimiento no pasó por una OG de Compras (control desde el 01/12/2026)">Pago sin OG</span></div>' : '')
           + (es ? '<div class="muted">↔ ' + esc(es.cuenta) + ' ' + fmtMon(+es.importe, cuyCta(es.cuenta).mon) + ' · TC ' + fmtTC(cuyTcCambio(m)) + '</div>' : '')
           + (CUY_ESPC[m.id] ? '<div class="muted">↔ ' + esc(CUY_ESPC[m.id].cuenta) + ' ' + fmtMon(+CUY_ESPC[m.id].importe, cuyCta(CUY_ESPC[m.id].cuenta).mon) + (+m.importe < 0 && cuyCta(m.cuenta).g === 'banco' ? ' · retiro a caja' : cuyCta(m.cuenta).g === 'banco' ? ' · depósito de caja' : '') + '</div>' : '')
           + (cs.length ? '<div class="muted">' + cuyAplDeMov(m.id).map(a => { const c = CUY.lista.find(x => x.id === a.comprobante_id); return c ? esc(c.serie_numero || c.id) + ' ' + fmtMon(cuyAplImporte(a), mon) + (cuyCompConc(c) === 'Pago parcial' ? ' (parcial)' : '') : ''; }).join(', ') + '</div>' : '')
@@ -3373,7 +3392,7 @@ function cuyRenderConc(g){
   $main.innerHTML = cuyTabs() + chips + kpis + avisoMon + cuyCierresHtml(cn, mon, ef, cies)
     + '<div class="card">' + cardH('Movimientos · ' + cn, ef ? 'Caja en ' + (mon === 'USD' ? 'dólares' : 'pesos') + ': facturas pagadas en efectivo (se cargan con "Factura pagada en efectivo" y generan su movimiento), ingresos de caja y retiros. Compará el saldo con el arqueo.'
         : 'Extracto del banco. Cada pago tiene que tener su(s) factura(s) por el mismo importe ("Facturas" para vincular, o "Conciliar automático"). Los gastos bancarios no llevan factura: generan su asiento de gasto en la solapa Asientos.')
-    + (movs.length ? tablaHerramientas(nsM, 'Buscar concepto, proveedor, clasificación, FAC…') + (filM.length ? tablaHtml(nsM, colsM, filM, pieM, m => CUY_A_REVISAR.includes(cuyMovEstado(m)) ? 'revisar' : '') : '<div class="empty">Ningún movimiento coincide con los filtros.</div>')
+    + (movs.length ? tablaHerramientas(nsM, 'Buscar concepto, proveedor, clasificación, FAC…') + (filM.length ? tablaHtml(nsM, colsM, filM, pieM, m => CUY_A_REVISAR.includes(cuyMovEstado(m)) || cuyMovSinOG(m) ? 'revisar' : '') : '<div class="empty">Ningún movimiento coincide con los filtros.</div>')
       : '<div class="empty">Todavía no hay movimientos en ' + esc(cn) + (SP.editar ? (ef ? ': cargá el saldo inicial con "Movimiento" y las facturas con "Factura pagada en efectivo".' : ': subí el Excel del banco con "Importar extracto".') : '.') + '</div>')
     + '</div>'
     + '<div class="card" style="margin-top:16px">' + cardH('Facturas pagadas por ' + cn + ' con saldo sin movimiento', 'Comprobantes de esta cuenta marcados pagados que no tienen su pago (o lo tienen en parte) en ' + (ef ? 'la caja' : 'el extracto') + '. Vinculalos desde el movimiento ("Facturas") indicando cuánto aplica cada pago, o corregí la cuenta / estado del comprobante.')
