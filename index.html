@@ -2507,6 +2507,7 @@ async function cuyCargar(){
   }
   if (VISTA === 'cuy') cuyRender();
   cuyEfectivoBarrido();
+  cuyTcAutoOG();
 }
 // FAC de Uruguay que vinieron de una OG de Compras y se pagan en efectivo (caja US$ de Tesorería): cuando la base las pasa a PAGADO
 // (Tesorería pagó la OG), acá se genera el movimiento de la caja «Efectivo USD»; si el pago se anula y vuelve a PENDIENTE, se borra ese movimiento.
@@ -2527,6 +2528,36 @@ async function cuyEfectivoBarrido(){
     } catch (e) { console.warn('caja UY (borrar)', r.id, e.message || e); } }
   } finally { CUY_EF_CORRIENDO = false; }
   if (g || b) { toast((g ? g + ' movimiento(s) de caja generado(s)' : '') + (g && b ? ' · ' : '') + (b ? b + ' borrado(s)' : '') + ' por facturas de Uruguay pagadas en efectivo'); if (VISTA === 'cuy') cuyRender(); }
+}
+
+// TC (UYU por USD) de las facturas en US$ que vienen de una OG de Compras: se completa solo con la cotización de Cotizaciones del
+// día hábil anterior a la fecha de la factura (criterio general de la app). Si esa cotización todavía no está cargada, la factura queda
+// con TC pendiente y se avisa hasta qué fecha falta cargar. Solo completa vacíos: un TC cargado a mano no se toca.
+let CUY_TC_CORRIENDO = false;
+const cuyDiaHabilAnt = f => { const d = new Date(f + 'T00:00:00Z'); do { d.setUTCDate(d.getUTCDate() - 1); } while ([0, 6].includes(d.getUTCDay())); return d.toISOString().slice(0, 10); };
+async function cuyTcAutoOG(){
+  if (CUY_TC_CORRIENDO || CUY.movErr || !PERM.editar.has('cuy')) return;
+  const pend = CUY.lista.filter(r => cuyTcPend(r) && cuyDeOG(r) && !r.anulada && /^\d{4}-\d{2}-\d{2}/.test(String(r.fecha || '')));
+  if (!pend.length) return;
+  cuySerieArmar();
+  const serie = CUY_SERIE.uyu_usd || [], ultima = serie.length ? serie[serie.length - 1].fecha : '';
+  const ok = [], falta = [];
+  pend.forEach(r => { const f = String(r.fecha).slice(0, 10), c = cuyCotDe(f, 'uyu_usd');
+    // ¿la serie llega al día hábil anterior? si no, la cotización que corresponde todavía no se cargó
+    if (c && ultima >= cuyDiaHabilAnt(f)) ok.push({ r, c }); else falta.push(r); });
+  CUY_TC_CORRIENDO = true; let n = 0;
+  try {
+    for (const x of ok) { try {
+      const obs = 'TC UYU/USD automático: ' + fmtTC(x.c.v) + ' (BCU del ' + fmtFecha(x.c.fecha) + ', día hábil anterior)';
+      await cuyUpdate(x.r.id, { tc: x.c.v, observaciones: x.r.observaciones ? x.r.observaciones + ' · ' + obs : obs }); n++;
+    } catch (e) { console.warn('TC automático', x.r.id, e.message || e); } }
+  } finally { CUY_TC_CORRIENDO = false; }
+  if (n) toast(n + ' factura' + (n > 1 ? 's' : '') + ' de OG con TC completado solo (BCU, día hábil anterior)');
+  if (falta.length) {
+    const hasta = falta.map(r => cuyDiaHabilAnt(String(r.fecha).slice(0, 10))).sort().pop();
+    setTimeout(() => toast('Falta la cotización UYU/USD del ' + fmtFecha(hasta) + ': ' + falta.length + ' factura' + (falta.length > 1 ? 's quedan' : ' queda') + ' con TC pendiente. Cargala en Cotizaciones y volvé a entrar.'), n ? 3500 : 0);
+  }
+  if (n && VISTA === 'cuy') cuyRender();
 }
 
 // Código de proveedor del comprobante; si no lo tiene, el del diccionario por RUT / nombre (sug)
@@ -3213,6 +3244,7 @@ function cuyGuia(){
       + '<li>Una fila por CFE. Arriba: <b>Total en pesos</b>, <b>IVA compras</b>, <b>Subtotal USD</b> y <b>Para revisar</b> (TC pendientes, comprobantes que «Requieren acción» y los sin cuenta contable).</li>'
       + '<li>Las facturas que carga Compras desde una OG de Uruguay se registran solas (concepto «OG … · transferencia pedida por Compras»): '
       +   '<b>transferencia</b> (cuenta Santander USD, o Santander pesos si el CFE está en $U) o <b>efectivo</b> (cuenta Efectivo USD). Si el CFE está en <b>pesos</b>, la factura se registra en $U con los importes exactos del CFE; el TC que escribió el comprador solo sirve para pasarla a US$ en la OG y queda anotado en Observaciones. Completar el resto como con cualquier comprobante. Ver Compras ↔ Finanzas → Instructivo.</li>'
+      + '<li><b>TC de las facturas en US$ de una OG</b>: se completa solo con el BCU del día hábil anterior a la fecha de la factura (queda anotado en Observaciones). Si falta esa cotización, aparece el aviso y la fila queda con «TC pendiente» hasta que la cargues en Cotizaciones. Un TC escrito a mano no se pisa.</li>'
       + '<li><b>Efectivo:</b> la factura queda PENDIENTE y pasa sola a <b>PAGADO</b> cuando Tesorería paga la OG con la caja en US$ (por el neto, con una tolerancia del 1 %). Al abrir Contabilidad UY, la app genera el movimiento de la caja «Efectivo USD»; si el pago de la OG se anula, la factura vuelve a PENDIENTE y se borra ese movimiento.</li>'
       + '<li><b>Nuevo comprobante</b>: fecha, período, código de proveedor, serie / N°, proyecto, moneda de la factura (US$ o $U), total, IVA (% · importe), TC, cuenta, estado de pago y observaciones. IVA 22% por defecto (10% tasa mínima; 0 si no tiene); Neto = Total − IVA.</li>'
       + '<li>El <b>TC</b> y la <b>cuenta contable</b> se editan directo en la tabla (Enter o salir del campo para guardar). «Completar N cuentas sugeridas» completa las que la app puede deducir.</li>'
@@ -3265,7 +3297,7 @@ function cuyGuia(){
       + '<li>Una fila por día: <b>ARS por USD</b>, <b>UYU por USD (BCU / DGI)</b>, <b>ARS por UYU</b>, cuántas facturas y movimientos usan esa fecha y el estado.</li>'
       + '<li><b>Importar cotizaciones</b> (BCU, dólar billete); al lado, <b>Fuente: BCU ↗</b> abre en otra pestaña la página oficial de cotizaciones del BCU para controlar los valores. Un valor cargado a mano gana sobre el automático, salvo que se tilde «Pisar las cargadas a mano».</li>'
       + '<li><b>Agregar fecha</b> para cargar una cotización a mano. Si falta una fecha se usa la última anterior; «Desactualizada» = más de 5 días sin cotización.</li>'
-      + '<li><b>Completar TC de N factura(s) USD</b>: pasa la cotización UYU/USD de su fecha a los comprobantes que no tienen TC.</li>'
+      + '<li><b>Completar TC de N factura(s) USD</b>: pasa la cotización UYU/USD de su fecha a los comprobantes que no tienen TC. Las facturas que llegan de una OG de Compras no lo necesitan: al abrir Contabilidad UY se completan solas con la cotización del <b>día hábil anterior</b> a la fecha de la factura; si esa cotización todavía no está cargada, la app avisa hasta qué fecha falta, la factura queda con TC pendiente y se completa sola cuando la cargás.</li>'
       + '<li>Si aparece «Borrar N ARS/USD viejos»: son cotizaciones que una versión anterior copió y ya no se usan; se pueden borrar.</li>'
       + '<li>La conciliación es en la moneda de cada banco (UYU / USD); las cotizaciones se usan para el asiento en Tango, que va todo en pesos argentinos (PES).</li></ul>')
     + guiaSec('Proveedores, Clientes y Plan de cuentas', '<ul>'
