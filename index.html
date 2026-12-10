@@ -161,6 +161,12 @@ table.grid tbody tr.revisar td{background:#fdf6dc;}
 table.grid tbody tr.revisar:hover td{background:#faefc8;}
 table.grid[data-tbl=cuy] td{white-space:nowrap;}
 table.grid[data-tbl=cuy] td.wrap{white-space:normal;min-width:200px;}
+/* Movimientos bancarios / caja: una sola línea por movimiento (el detalle largo va en el tooltip y lo secundario al lado) */
+table.grid[data-tbl^="cmov_"] td{padding-top:3px;padding-bottom:3px;}
+table.grid[data-tbl^="cmov_"] td.wrap{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:300px;min-width:160px;}
+table.grid[data-tbl^="cmov_"] td .muted{display:inline;margin-left:6px;}
+table.grid[data-tbl^="cmov_"] td .muted::before{content:"";}
+table.grid[data-tbl^="cmov_"] .row-actions{flex-wrap:nowrap;}
 table.grid td input.tc-in{width:92px;border:1px solid var(--line-strong);border-radius:7px;padding:4px 6px;font-size:11px;text-align:right;background:#fff;font-family:inherit;}
 table.grid td input.tc-in.vacio{border-color:#e0ab3f;background:#fffaf0;}
 .row-actions{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;}
@@ -2578,7 +2584,7 @@ function cuyCols(){
     { id:'serie', t:'Serie / N°', s:r => r.serie_numero || '', td:r => '<strong style="white-space:nowrap">' + esc(r.serie_numero || '—') + '</strong>' },
     { id:'conc', t:'Concepto', s:r => r.concepto || '', cls:'wrap', td:r => esc(r.concepto || '') },
     { id:'rubro', t:'Rubro', v:r => r.rubro || '(sin rubro)', td:r => esc(r.rubro || '—') },
-    { id:'proy', t:'Proyecto', v:r => r.proyecto || '(sin proyecto)', td:r => esc(r.proyecto || '—') },
+    { id:'proy', t:'Proyecto', v:r => cuyProyTxt(r.proyecto) || '(sin proyecto)', td:r => esc(cuyProyTxt(r.proyecto) || '—') },
     { id:'mon', t:'Moneda', v:r => r.origen_moneda || '', td:r => esc(r.origen_moneda || '') },
     { id:'orig', t:'Total origen', s:r => cuyNum(cuyEsUSD(r) ? r.total_usd : r.total_uyu), cls:'num',
       td:r => cuyEsUSD(r) ? (r.total_usd == null ? '—' : 'US$ ' + fmtNum(r.total_usd)) : fmtUYU(cuyNum(r.total_uyu)) },
@@ -3165,7 +3171,12 @@ function cuyCompConc(r){
 // Proveedor, rubro y clasificación (= proyecto) de un pago sin datos propios (el extracto del banco no los trae): los de la(s) factura(s) vinculada(s). Solo se muestran:
 // el asiento de un pago de facturas va siempre contra Proveedores y no usa estos campos del movimiento.
 const cuyMovProv = m => m.proveedor || [...new Set(cuyCompDeMov(m.id).map(r => r.proveedor).filter(Boolean))].join(' / ') || (m.tipo === 'gasto_bancario' ? 'Santander UY' : '');
-const cuyMovClas = m => m.clasificacion || [...new Set(cuyCompDeMov(m.id).map(r => r.proyecto).filter(Boolean))].join(' / ');
+// Proyecto = auxiliar 03 «instructivo de fabricación» habilitado en el diccionario de Compras: se muestra «PL0096 ANDY» y no «PL0096» a secas
+// (solo display: lo guardado y lo que va a Tango sigue siendo el código). Si el código no está en el diccionario, queda como está.
+const cuyProyTxt = v => { const t = String(v || '').trim(); if (!t) return ''; const c = cuyProyCod(t); if (!c || c !== t.toUpperCase().replace(/\s/g, '')) return t;
+  const o = ((CUY.dic && CUY.dic.proy) || []).find(x => String(x.cod).trim().toUpperCase().replace(/\s/g, '') === c); if (!o) return t;
+  return fold(o.desc).startsWith(fold(o.cod)) ? o.desc : o.cod + ' ' + o.desc; };
+const cuyMovClas = m => cuyProyTxt(m.clasificacion) || [...new Set(cuyCompDeMov(m.id).map(r => cuyProyTxt(r.proyecto)).filter(Boolean))].join(' / ');
 const cuyMovRubro = m => m.rubro || [...new Set(cuyCompDeMov(m.id).map(r => r.rubro).filter(Boolean))].join(' / ');
 function cuyMovDif(m){
   const apls = cuyAplDeMov(m.id); if (!apls.length) return null;
@@ -3264,7 +3275,7 @@ function cuyGuia(){
       + '<li>Cuentas (botones de arriba): Santander US$ y $U en Conciliación bancos; Efectivo US$ y $U en Efectivo (ahí no hay extracto: se carga el <b>arqueo</b>).</li>'
       + '<li><b>Importar extracto</b>: formato Santander UY (1ª hoja US$, 2ª hoja $U). No duplica movimientos ya cargados. Los cambios de moneda se emparejan solos entre las dos hojas por su referencia (un movimiento en cada cuenta, «espejo» del otro).</li>'
       + '<li><b>Conciliar automático</b>: propone pares movimiento ↔ factura por importe igual y fechas cercanas → «Conciliar N».</li>'
-      + '<li>Un movimiento del extracto no trae proveedor, rubro ni clasificación: cuando está vinculado a una factura, esas columnas muestran (en cursiva) los de la factura: <b>Proveedor</b> (nombre; en un <b>gasto bancario</b> sin proveedor, «Santander UY»), <b>Rubro</b> y <b>Clasificación</b> (el proyecto de la factura). Si el movimiento tiene sus propios datos, se muestran esos.</li>'
+      + '<li>Un movimiento del extracto no trae proveedor, rubro ni clasificación: cuando está vinculado a una factura, esas columnas muestran (en cursiva) los de la factura: <b>Proveedor</b> (nombre; en un <b>gasto bancario</b> sin proveedor, «Santander UY»), <b>Rubro</b> y <b>Clasificación</b> (el proyecto de la factura, con su nombre del diccionario de Compras: «PL0096 ANDY» y no «PL0096»; lo guardado sigue siendo el código). Si el movimiento tiene sus propios datos, se muestran esos. La tabla muestra <b>una línea por movimiento</b>: el concepto largo se corta con «…» y se lee completo al pasar el mouse.</li>'
       + '<li>En cada movimiento: <b>Facturas</b> para vincularlo a una o varias facturas (admite pagos parciales) o <b>Es gasto bancario</b> (comisiones: sin factura, el respaldo es el extracto; quedan siempre con rubro <b>K) ESTRUCTURA</b>; <b>R) FINANCIERO</b> es solo para transferencias entre cuentas propias: cambio de moneda, retiro banco → caja). También editar y eliminar.</li>'
       + '<li><b>Movimiento</b> para cargar a mano (cambio de moneda, retiro banco → caja, etc.) y <b>Factura pagada en efectivo</b> en Efectivo.</li>'
       + '<li><b>Pago sin OG</b> (control desde el 01/12/2026): un pago (de banco o de caja) vinculado a una factura que no pasó por una OG de Compras queda con la etiqueta «Pago sin OG», fila amarilla y suma en «Para revisar». No cambia el estado «Conciliado» ni el cierre del mes.</li>'
@@ -3400,8 +3411,8 @@ function cuyRenderConc(g){
   const colsM = [
     { id:'fecha', t:'Fecha', fecha:m => m.fecha, td:m => fmtFecha(m.fecha) },
     { id:'tipo', t:'Tipo', v:m => CUY_TIPOS_MOV[m.tipo] || m.tipo, td:m => esc(CUY_TIPOS_MOV[m.tipo] || m.tipo) },
-    { id:'conc', t:'Concepto', s:m => m.concepto || '', cls:'wrap', td:m => esc(m.concepto || '') + (m.comentarios ? '<div class="muted">' + esc(m.comentarios) + '</div>' : '') },
-    { id:'clas', t:'Clasificación', v:m => cuyMovClas(m) || '(sin clasificación)', td:m => m.clasificacion ? esc(m.clasificacion) : (cuyMovClas(m) ? '<span title="Es el proyecto de la factura vinculada" style="font-style:italic">' + esc(cuyMovClas(m)) + '</span>' : '—') },
+    { id:'conc', t:'Concepto', s:m => m.concepto || '', cls:'wrap', td:m => '<span title="' + esc(m.concepto || '').replace(/"/g, '&quot;') + '">' + esc(m.concepto || '') + '</span>' + (m.comentarios ? '<div class="muted">' + esc(m.comentarios) + '</div>' : '') },
+    { id:'clas', t:'Clasificación', v:m => cuyMovClas(m) || '(sin clasificación)', td:m => m.clasificacion ? esc(cuyMovClas(m)) : (cuyMovClas(m) ? '<span title="Es el proyecto de la factura vinculada" style="font-style:italic">' + esc(cuyMovClas(m)) + '</span>' : '—') },
     { id:'prov', t:'Proveedor', v:m => cuyMovProv(m) || '(sin proveedor)', td:m => m.proveedor ? esc(m.proveedor) : (cuyMovProv(m) ? '<span title="Se completa sola: la factura vinculada o, en un gasto bancario, el banco" style="font-style:italic">' + esc(cuyMovProv(m)) + '</span>' : '—') },
     { id:'rubro', t:'Rubro', v:m => cuyMovRubro(m) || '(sin rubro)', td:m => m.rubro ? esc(m.rubro) : (cuyMovRubro(m) ? '<span title="Viene de la factura vinculada" style="font-style:italic">' + esc(cuyMovRubro(m)) + '</span>' : '—') },
     { id:'imp', t:'Importe', s:m => +m.importe, cls:'num', td:m => '<strong style="color:' + (+m.importe < 0 ? '#b0584f' : '#4f8a53') + '">' + fmtMon(+m.importe, mon) + '</strong>' },
@@ -4600,7 +4611,7 @@ function cuyRenderAsientos(){
     { id:'prov', t:'Proveedor', v:r => r.proveedor || '', td:r => '<strong>' + esc(r.proveedor || '') + '</strong>' },
     { id:'serie', t:'Serie / N°', s:r => r.serie_numero || '', td:r => esc(r.serie_numero || '—') + (r.anulada ? ' <span class="badge b-rojo">anulada</span>' : '') },
     { id:'rubro', t:'Rubro', v:r => r.rubro || '(sin rubro)', td:r => esc(r.rubro || '—') },
-    { id:'proy', t:'Proyecto', v:r => r.proyecto || '(sin proyecto)', td:r => esc(r.proyecto || '—') },
+    { id:'proy', t:'Proyecto', v:r => cuyProyTxt(r.proyecto) || '(sin proyecto)', td:r => esc(cuyProyTxt(r.proyecto) || '—') },
     { id:'tot', t:'Total origen', s:r => cuyNum(cuyEsUSD(r) ? r.total_usd : r.total_uyu), cls:'num', td:r => fmtMon(cuyNum(cuyEsUSD(r) ? r.total_usd : r.total_uyu), cuyEsUSD(r) ? 'USD' : 'UYU') },
     { id:'cta', t:'Cuenta contable', v:r => { const c = String(r.cuenta_gasto || '').trim(); return c ? c + ' · ' + ((cuyDicCta(c) || {}).desc || '') : '(sin cuenta)'; },
       s:r => String(r.cuenta_gasto || '').trim() || null,
