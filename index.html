@@ -2573,6 +2573,8 @@ function cuyCodProv(r){
   const p = cuyProvBuscar(r.rut_emisor) || cuyProvBuscar(r.proveedor);
   return p ? { cod: p.codigo, sug: true } : { cod: '' };
 }
+// Los rubros de venta y de costo (CMV, alquileres, servicios tercerizados) llevan proyecto (auxiliar 03 instructivo de fabricación); estructura y otros no.
+const cuyRubroPideProy = r => /VENTA|CMV|COSTO/i.test(String(r || ''));
 function cuyCols(){
   return [
     { id:'fecha', t:'Fecha', fecha:r => r.fecha, td:r => '<span style="white-space:nowrap">' + fmtFecha(r.fecha) + '</span>' },
@@ -2582,17 +2584,17 @@ function cuyCols(){
     { id:'prov', t:'Proveedor', v:r => r.proveedor || '(sin proveedor)', td:r => '<strong>' + esc(r.proveedor || '') + '</strong>' + (r.rut_emisor ? '<div class="muted">RUT ' + esc(r.rut_emisor) + '</div>' : '') },
     { id:'tipo', t:'Tipo', v:r => r.tipo_cfe || '(sin tipo)', td:r => esc(r.tipo_cfe || '') },
     { id:'serie', t:'Serie / N°', s:r => r.serie_numero || '', td:r => '<strong style="white-space:nowrap">' + esc(r.serie_numero || '—') + '</strong>' },
-    { id:'conc', t:'Concepto', s:r => r.concepto || '', cls:'wrap', td:r => esc(r.concepto || '') },
-    { id:'rubro', t:'Rubro', v:r => r.rubro || '(sin rubro)', td:r => esc(r.rubro || '—') },
-    { id:'proy', t:'Proyecto', v:r => cuyProyTxt(r.proyecto) || '(sin proyecto)', td:r => esc(cuyProyTxt(r.proyecto) || '—') },
-    { id:'mon', t:'Moneda', v:r => r.origen_moneda || '', td:r => esc(r.origen_moneda || '') },
-    { id:'orig', t:'Total origen', s:r => cuyNum(cuyEsUSD(r) ? r.total_usd : r.total_uyu), cls:'num',
-      td:r => cuyEsUSD(r) ? (r.total_usd == null ? '—' : 'US$ ' + fmtNum(r.total_usd)) : fmtUYU(cuyNum(r.total_uyu)) },
     { id:'ctag', t:'Cuenta contable', v:r => String(r.cuenta_gasto || '').trim() ? (String(r.cuenta_gasto).trim() + ' ' + ((cuyDicCta(r.cuenta_gasto) || {}).desc || '')).trim() : '(sin cuenta)',
       s:r => r.cuenta_gasto || '', td:r => { const c = String(r.cuenta_gasto || '').trim(), d = c ? cuyDicCta(c) : null, sg = c ? null : cuySugCuenta(r);
         return (SP.editar ? '<input class="tc-in' + (c ? '' : ' vacio') + '" style="width:96px;text-align:left" list="dl-cuy-cta" data-cg="' + esc(r.id) + '" value="' + esc(c) + '" placeholder="' + esc(sg ? sg.cod : 'cuenta') + '" title="Cuenta contable del gasto (Tango). Enter o salir de la casilla para guardar.">' : esc(c || '—'))
           + (c ? '<div class="muted">' + (d ? esc(d.desc) : (CUY.dic.cuentas.length ? '<span class="warn">⚠ no está en el diccionario</span>' : '')) + '</div>'
                : '<div class="muted warn">' + (sg ? 'sugerida ' + esc(sg.cod) + ' (' + esc(sg.por) + ')' : 'falta') + '</div>'); } },
+    { id:'rubro', t:'Rubro', v:r => r.rubro || '(sin rubro)', td:r => esc(r.rubro || '—') },
+    { id:'proy', t:'Proyecto', v:r => cuyProyTxt(r.proyecto) || '(sin proyecto)', td:r => cuyProyTxt(r.proyecto) ? esc(cuyProyTxt(r.proyecto)) : (cuyRubroPideProy(r.rubro) ? '<span class="warn" title="Este rubro (venta / costo) lleva proyecto: auxiliar 03 instructivo de fabricación">⚠ falta</span>' : '—') },
+    { id:'conc', t:'Concepto', s:r => r.concepto || '', cls:'wrap', td:r => esc(r.concepto || '') },
+    { id:'mon', t:'Moneda', v:r => r.origen_moneda || '', td:r => esc(r.origen_moneda || '') },
+    { id:'orig', t:'Total origen', s:r => cuyNum(cuyEsUSD(r) ? r.total_usd : r.total_uyu), cls:'num',
+      td:r => cuyEsUSD(r) ? (r.total_usd == null ? '—' : 'US$ ' + fmtNum(r.total_usd)) : fmtUYU(cuyNum(r.total_uyu)) },
     { id:'tc', t:'TC', v:r => !cuyEsUSD(r) ? 'No aplica (pesos)' : (cuyTcPend(r) ? 'TC pendiente' : 'Con TC'), s:r => cuyNum(r.tc), cls:'num',
       td:r => !cuyEsUSD(r) ? '<span class="muted">—</span>'
         : (SP.editar ? '<input class="tc-in' + (cuyTcPend(r) ? ' vacio' : '') + '" type="number" step="0.001" min="0" inputmode="decimal" data-tc="' + esc(r.id) + '" value="' + esc(r.tc == null ? '' : r.tc) + '" placeholder="pendiente" title="Cotización UYU por USD de esta factura">'
@@ -3263,6 +3265,7 @@ function cuyGuia(){
       + '<li><b>TC de las facturas en US$ de una OG</b>: se completa solo con el BCU del día hábil anterior a la fecha de la factura (queda anotado en Observaciones). Si falta esa cotización, aparece el aviso y la fila queda con «TC pendiente» hasta que la cargues en Cotizaciones. Un TC escrito a mano no se pisa.</li>'
       + '<li><b>Efectivo:</b> la factura queda PENDIENTE y pasa sola a <b>PAGADO</b> cuando Tesorería paga la OG con la caja en US$ (por el neto, con una tolerancia del 1 %). Al abrir Contabilidad UY, la app genera el movimiento de la caja «Efectivo USD»; si el pago de la OG se anula, la factura vuelve a PENDIENTE y se borra ese movimiento.</li>'
       + '<li><b>Nuevo comprobante</b>: fecha, período, código de proveedor, serie / N°, proyecto, moneda de la factura (US$ o $U), total, IVA (% · importe), TC, cuenta, estado de pago y observaciones. IVA 22% por defecto (10% tasa mínima; 0 si no tiene); Neto = Total − IVA.</li>'
+      + '<li><b>Orden de las columnas = el de Tango</b> (Cód. cuenta / Cuenta → auxiliar <b>02 EERR</b> = Rubro → auxiliar <b>03 Instructivo de fabricación</b> = Proyecto → Concepto). Los rubros de <b>venta y costo</b> (CMV, alquileres, servicios tercerizados) llevan proyecto: si falta, la celda dice «⚠ falta». Estructura y otros no lo necesitan. El proyecto se ve como «PL0096 ANDY» (código + nombre del diccionario de Compras). Igual en Asientos → Facturas.</li>'
       + '<li>El <b>TC</b> y la <b>cuenta contable</b> se editan directo en la tabla (Enter o salir del campo para guardar). «Completar N cuentas sugeridas» completa las que la app puede deducir.</li>'
       + '<li>Las <b>N/C</b> van en negativo y toman la fecha y el TC de la factura que anulan (se relacionan en «Doc. relacionado»). Para que una factura anulada y su N/C neteen, cargales el mismo TC.</li>'
       + '<li>Si falta el TC de una factura en US$, la fila queda amarilla, no suma y el total dice «Total parcial».</li>'
@@ -4610,12 +4613,12 @@ function cuyRenderAsientos(){
     { id:'fecha', t:'Fecha', fecha:r => r.fecha, td:r => fmtFecha(r.fecha) },
     { id:'prov', t:'Proveedor', v:r => r.proveedor || '', td:r => '<strong>' + esc(r.proveedor || '') + '</strong>' },
     { id:'serie', t:'Serie / N°', s:r => r.serie_numero || '', td:r => esc(r.serie_numero || '—') + (r.anulada ? ' <span class="badge b-rojo">anulada</span>' : '') },
-    { id:'rubro', t:'Rubro', v:r => r.rubro || '(sin rubro)', td:r => esc(r.rubro || '—') },
-    { id:'proy', t:'Proyecto', v:r => cuyProyTxt(r.proyecto) || '(sin proyecto)', td:r => esc(cuyProyTxt(r.proyecto) || '—') },
-    { id:'tot', t:'Total origen', s:r => cuyNum(cuyEsUSD(r) ? r.total_usd : r.total_uyu), cls:'num', td:r => fmtMon(cuyNum(cuyEsUSD(r) ? r.total_usd : r.total_uyu), cuyEsUSD(r) ? 'USD' : 'UYU') },
     { id:'cta', t:'Cuenta contable', v:r => { const c = String(r.cuenta_gasto || '').trim(); return c ? c + ' · ' + ((cuyDicCta(c) || {}).desc || '') : '(sin cuenta)'; },
       s:r => String(r.cuenta_gasto || '').trim() || null,
       td:r => { const c = String(r.cuenta_gasto || '').trim(); return c ? esc(c) + '<div class="muted">' + esc((cuyDicCta(c) || {}).desc || '') + '</div>' : '<span class="warn">sin cuenta</span>'; } },
+    { id:'rubro', t:'Rubro', v:r => r.rubro || '(sin rubro)', td:r => esc(r.rubro || '—') },
+    { id:'proy', t:'Proyecto', v:r => cuyProyTxt(r.proyecto) || '(sin proyecto)', td:r => cuyProyTxt(r.proyecto) ? esc(cuyProyTxt(r.proyecto)) : (cuyRubroPideProy(r.rubro) ? '<span class="warn" title="Este rubro (venta / costo) lleva proyecto: auxiliar 03 instructivo de fabricación">⚠ falta</span>' : '—') },
+    { id:'tot', t:'Total origen', s:r => cuyNum(cuyEsUSD(r) ? r.total_usd : r.total_uyu), cls:'num', td:r => fmtMon(cuyNum(cuyEsUSD(r) ? r.total_usd : r.total_uyu), cuyEsUSD(r) ? 'USD' : 'UYU') },
     { id:'tc', t:'TC', cls:'num', s:r => cuyNum(r.tc), td:r => cuyEsUSD(r) ? (cuyTcPend(r) ? '<span class="badge b-ambar">pendiente</span>' : fmtTC(r.tc)) : '<span class="muted">—</span>' },
     colTango, colCod, colAs, colNum ]
   : [
