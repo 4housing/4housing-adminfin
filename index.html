@@ -2451,7 +2451,7 @@ const CUY = { lista:[], cargado:false, movs:[], plan:{}, provs:[], provErr:'', c
 const CUY_RUBROS = ['A) VENTA','B) CMV VENTA','C) VENTA ALQUILER MODULO','D) COSTO ALQUILER MODULOS','E) VENTA ALQUILER REEFER','F) COSTO ALQUILER REEFER',
   'G) VENTA SERV TERCERIZADOS','H) COSTO SERV TERCERIZADOS','I) LOGISTICA EGRESOS','I) LOGISTICA INGRESOS','J) OTROS INGRESOS','K) ESTRUCTURA','L) OTROS EGRESOS',
   'M) INVERSIONES','N) SUELDOS','O) IMPUESTOS','P) PROVEEDORES','Q) AJUSTES CTAS','R) FINANCIERO'];
-const CUY_TIPOS = ['e-Factura','e-Ticket','Nota de Crédito','Nota de Débito','Factura BPS'];
+const CUY_TIPOS = ['e-Factura','e-Ticket','Nota de Crédito','Nota de Débito','Factura BPS','DUA'];
 const CUY_ESTADOS = ['PAGADO','PENDIENTE','PARCIAL','ANULADA','N/C'];
 const CUY_BADGE = { 'PAGADO':'b-verde', 'ANULADA':'b-rojo', 'N/C':'b-gris', 'PENDIENTE':'b-ambar', 'PARCIAL':'b-ambar' };
 
@@ -2626,10 +2626,11 @@ function cuyRenderComp(){
   const sinCta = CUY.lista.filter(r => !String(r.cuenta_gasto || '').trim()), conSug = sinCta.filter(r => cuySugCuenta(r));
   document.getElementById('topActions').innerHTML = '<button class="btn ghost" id="cuy-xls">' + ICO.xls + 'Exportar Excel</button>'
     + (SP.editar && conSug.length ? '<button class="btn ghost" id="cuy-sug">Completar ' + conSug.length + ' cuenta' + (conSug.length === 1 ? '' : 's') + ' sugerida' + (conSug.length === 1 ? '' : 's') + '</button>' : '')
-    + (SP.editar ? '<button class="btn ghost" id="cuy-imp">' + ICO.upload + 'Importar Excel</button><button class="btn" id="cuy-nuevo">' + ICO.plus + 'Nuevo comprobante</button>' : '');
+    + (SP.editar ? '<button class="btn ghost" id="cuy-imp">' + ICO.upload + 'Importar Excel</button><button class="btn ghost" id="cuy-dua" title="Importación: tasas (costo), IVA y adelanto de IVA (crédito fiscal) y anticipo de IRAE del Documento Único Aduanero">' + ICO.plus + 'Cargar DUA</button><button class="btn" id="cuy-nuevo">' + ICO.plus + 'Nuevo comprobante</button>' : '');
   const bs = document.getElementById('cuy-sug'); if (bs) bs.addEventListener('click', () => cuyCompletarCuentas(conSug));
   document.getElementById('cuy-xls').addEventListener('click', cuyExportar);
   const bn = document.getElementById('cuy-nuevo'); if (bn) bn.addEventListener('click', () => cuyForm(null));
+  const bd = document.getElementById('cuy-dua'); if (bd) bd.addEventListener('click', cuyDuaForm);
   const bi = document.getElementById('cuy-imp'); if (bi) bi.addEventListener('click', cuyImportarComp);
 
   const { cols, filas } = cuyFiltradas();
@@ -2853,6 +2854,66 @@ async function cuyGuardar(id){
     const extra = await cuyEfectivoAuto(guardada);
     cerrarModal(); toast((id ? 'Comprobante actualizado' : 'Comprobante agregado') + extra); cuyRender();
   } catch (e) { err.textContent = 'Error: ' + (e.message || e); $('cf-ok').disabled = false; }
+}
+/* ---------- DUA (Documento Único Aduanero) ----------
+   El talón del DUA junta cosas distintas. Se cargan como comprobantes en $U contra el proveedor (el despachante que lo pagó):
+     · Tasas de importación (consular, TSA, extraordinaria, escáner, guía de tránsito, timbre, VUCE) → gasto: cuenta, rubro y proyecto elegidos.
+     · IVA importación + adelanto de IVA → van en la columna IVA: «IVA Crédito Fiscal» (igual que en Argentina; Resultados lo toma como IVA).
+     · Anticipo de IRAE → comprobante aparte, contra su cuenta patrimonial (anticipo de ganancias), sin rubro ni proyecto.
+   Total del talón = tasas + IVA + adelanto + anticipo IRAE. Sin columnas nuevas en la base. */
+function cuyDuaForm(){
+  const $ = i => document.getElementById(i), hoy = hoyISO();
+  const dl = (idL, ops) => '<datalist id="' + idL + '">' + ops.map(o => '<option value="' + esc(o[0]) + '">' + esc(o[1] || '') + '</option>').join('') + '</datalist>';
+  const inp = (idI, lbl, extra) => '<div class="field"><label>' + lbl + '</label><input id="' + idI + '"' + (extra || '') + '></div>';
+  const num = ' type="number" step="0.01" min="0" inputmode="decimal"';
+  const ctas = CUY.dic.cuentas.filter(x => String(x.habil || '').toLowerCase() !== 'no').map(x => [x.cod, x.cod + ' - ' + x.desc]);
+  const body = '<p style="margin:0 0 10px;font-size:12.5px;color:#5f5c52;line-height:1.5">Importes en <b>$U</b>, tal cual el talón de pago del DUA. Se crean los comprobantes (tipo DUA) contra el proveedor que lo pagó (el despachante).</p>'
+    + '<div class="frow c3">' + inp('du-fecha', 'Fecha de pago del DUA *', ' type="date" value="' + hoy + '"') + inp('du-nro', 'N° de DUA *', ' placeholder="Ej. 006-2026-239075"') + inp('du-proy', 'Proyecto (auxiliar 03)', ' list="dl-du-proy" placeholder="Ej. PL0096"') + '</div>'
+    + '<div class="frow c3">' + inp('du-cod', 'Código del proveedor *', ' list="dl-du-cod" placeholder="Ej. FACAL"') + inp('du-prov', 'Proveedor *', '') + inp('du-rubro', 'Rubro de las tasas', ' list="dl-du-rubro" value="B) CMV VENTA"') + '</div>'
+    + '<div class="frow c4">' + inp('du-tasas', 'Tasas e impuestos que son costo', num) + inp('du-iva', 'IVA importación', num) + inp('du-adel', 'Adelanto de IVA', num) + inp('du-irae', 'Anticipo de IRAE', num) + '</div>'
+    + '<div class="muted" style="font-size:11.5px;margin:-4px 0 10px">Costo = tasa consular + TSA + extraordinaria + escáner + guía de tránsito + timbre profesional + certificado VUCE. IVA y adelanto de IVA van juntos a «IVA Crédito Fiscal».</div>'
+    + '<div class="frow c2">' + inp('du-cta', 'Cuenta contable de las tasas (gasto) *', ' list="dl-du-cta"') + inp('du-cirae', 'Cuenta del anticipo de IRAE (anticipo de ganancias)', ' list="dl-du-cta"') + '</div>'
+    + '<div class="muted" id="du-tot" style="font-size:12.5px;margin-top:6px"></div><div class="err" id="du-err"></div>'
+    + dl('dl-du-proy', cuyProyOpciones([]).map(x => [x])) + dl('dl-du-rubro', CUY_RUBROS.map(x => [x])) + dl('dl-du-cta', ctas)
+    + dl('dl-du-cod', (CUY.provs || []).map(x => [x.codigo, x.nombre]));
+  abrirModal('Cargar DUA', body, '<button class="btn ghost" id="du-no">Cancelar</button><button class="btn" id="du-ok">Crear comprobantes</button>', 'wide');
+  ['du-proy', 'du-rubro'].forEach(cuyListaCompleta);
+  const n = i => { const v = $(i).value.trim(); return v === '' ? 0 : +v; };
+  const tot = () => r2(n('du-tasas') + n('du-iva') + n('du-adel') + n('du-irae'));
+  const pinta = () => { $('du-tot').innerHTML = 'Total a pagar según el talón: <b>' + fmtMon(tot(), 'UYU') + '</b> · IVA Crédito Fiscal: ' + fmtMon(r2(n('du-iva') + n('du-adel')), 'UYU') + ' · gasto: ' + fmtMon(n('du-tasas'), 'UYU') + ' · anticipo IRAE: ' + fmtMon(n('du-irae'), 'UYU'); };
+  ['du-tasas', 'du-iva', 'du-adel', 'du-irae'].forEach(i => $(i).addEventListener('input', pinta)); pinta();
+  $('du-cod').addEventListener('change', () => { const p = cuyProvBuscar($('du-cod').value); if (p) { $('du-prov').value = p.nombre || ''; $('du-cod').dataset.rut = p.rut || ''; } });
+  $('du-no').addEventListener('click', cerrarModal);
+  $('du-ok').addEventListener('click', async () => {
+    const err = $('du-err'); err.textContent = '';
+    const v = i => $(i).value.trim(), fecha = v('du-fecha'), nro = v('du-nro'), prov = v('du-prov'), cod = v('du-cod');
+    if (!fecha || !nro) { err.textContent = 'Poné la fecha de pago y el N° de DUA.'; return; }
+    if (!prov) { err.textContent = 'Poné el proveedor (el despachante que pagó el DUA).'; return; }
+    if (tot() <= 0) { err.textContent = 'Poné los importes del talón.'; return; }
+    const cta = v('du-cta'), cirae = v('du-cirae');
+    if (n('du-tasas') > 0 && !cta) { err.textContent = 'Falta la cuenta contable de las tasas.'; return; }
+    if (n('du-irae') > 0 && !cirae) { err.textContent = 'Falta la cuenta del anticipo de IRAE.'; return; }
+    for (const c of [cta, cirae].filter(Boolean)) if (CUY.dic.cuentas.length && !cuyDicCta(c)) { err.textContent = 'La cuenta ' + c + ' no está en el diccionario.'; return; }
+    const serie = 'DUA ' + nro;
+    if (CUY.lista.some(x => fold(x.serie_numero) === fold(serie) || fold(x.serie_numero).startsWith(fold(serie) + ' '))) { err.textContent = 'Ya hay comprobantes cargados para ese DUA.'; return; }
+    const prv = cuyProvBuscar(cod) || cuyProvBuscar(prov), rut = (prv && prv.rut) || null;
+    const base = { fecha, periodo: +fecha.slice(0, 4) * 100 + +fecha.slice(5, 7), tipo_cfe: 'DUA', proveedor: prov, proveedor_cod: cod || null, rut_emisor: rut,
+      origen_moneda: 'UYU', tc: null, estado_pago: 'PENDIENTE', anulada: false };
+    const filas = [];
+    const ivaTot = r2(n('du-iva') + n('du-adel')), neto = r2(n('du-tasas'));
+    if (neto > 0 || ivaTot > 0) filas.push(Object.assign({}, base, { serie_numero: serie, rubro: v('du-rubro') || null, proyecto: v('du-proy') || null, cuenta_gasto: cta || null,
+      concepto: 'DUA ' + nro + ' · tasas de importación' + (ivaTot ? ' + IVA y adelanto de IVA' : ''),
+      neto_uyu: neto, iva_uyu: ivaTot, total_uyu: r2(neto + ivaTot), observaciones: 'IVA importación ' + fmtNum(n('du-iva')) + ' + adelanto de IVA ' + fmtNum(n('du-adel')) + ' (en la columna IVA).' }));
+    if (n('du-irae') > 0) filas.push(Object.assign({}, base, { serie_numero: serie + ' · anticipo IRAE', rubro: null, proyecto: null, cuenta_gasto: cirae,
+      concepto: 'DUA ' + nro + ' · anticipo de IRAE', neto_uyu: n('du-irae'), iva_uyu: 0, total_uyu: n('du-irae'), observaciones: 'Anticipo patrimonial: no va a resultados.' }));
+    $('du-ok').disabled = true;
+    try {
+      const { data, error } = await sb.from(CUY_T).insert(filas).select(); if (error) throw error;
+      data.forEach(d => CUY.lista.push(d));
+      CUY.lista.sort((a, b) => String(a.fecha || '').localeCompare(String(b.fecha || '')) || String(a.id).localeCompare(String(b.id), 'es', { numeric: true }));
+      cerrarModal(); toast('DUA cargado: ' + data.length + ' comprobante' + (data.length > 1 ? 's' : '') + ' en $U. Falta vincular el pago desde Conciliación bancos.'); cuyRender();
+    } catch (e) { err.textContent = 'Error: ' + (e.message || e); $('du-ok').disabled = false; }
+  });
 }
 function cuyPreguntarBorrar(id){
   const r = CUY.lista.find(x => x.id === id); if (!r) return;
@@ -3266,6 +3327,7 @@ function cuyGuia(){
       + '<li><b>Efectivo:</b> la factura queda PENDIENTE y pasa sola a <b>PAGADO</b> cuando Tesorería paga la OG con la caja en US$ (por el neto, con una tolerancia del 1 %). Al abrir Contabilidad UY, la app genera el movimiento de la caja «Efectivo USD»; si el pago de la OG se anula, la factura vuelve a PENDIENTE y se borra ese movimiento.</li>'
       + '<li><b>Nuevo comprobante</b>: fecha, período, código de proveedor, serie / N°, proyecto, moneda de la factura (US$ o $U), total, IVA (% · importe), TC, cuenta, estado de pago y observaciones. IVA 22% por defecto (10% tasa mínima; 0 si no tiene); Neto = Total − IVA.</li>'
       + '<li><b>Orden de las columnas = el de Tango</b> (Cód. cuenta / Cuenta → auxiliar <b>02 EERR</b> = Rubro → auxiliar <b>03 Instructivo de fabricación</b> = Proyecto → Concepto). Los rubros de <b>venta y costo</b> (CMV, alquileres, servicios tercerizados) llevan proyecto: si falta, la celda dice «⚠ falta». Estructura y otros no lo necesitan. El proyecto se ve como «PL0096 ANDY» (código + nombre del diccionario de Compras). Igual en Asientos → Facturas.</li>'
+      + '<li><b>Cargar DUA</b> (importaciones): poné los importes del talón de pago en $U y la cuenta contable de las tasas. Se crean comprobantes tipo <b>DUA</b> contra el proveedor que lo pagó (el despachante): uno con las <b>tasas</b> (gasto, con el rubro y el proyecto) y el <b>IVA + adelanto de IVA</b> en la columna IVA (van a «IVA Crédito Fiscal»), y otro con el <b>anticipo de IRAE</b> contra su cuenta patrimonial (no va a Resultados). Después el pago se vincula desde Conciliación bancos con «Facturas», como cualquier otro.</li>'
       + '<li>El <b>TC</b> y la <b>cuenta contable</b> se editan directo en la tabla (Enter o salir del campo para guardar). «Completar N cuentas sugeridas» completa las que la app puede deducir.</li>'
       + '<li>Las <b>N/C</b> van en negativo y toman la fecha y el TC de la factura que anulan (se relacionan en «Doc. relacionado»). Para que una factura anulada y su N/C neteen, cargales el mismo TC.</li>'
       + '<li>Si falta el TC de una factura en US$, la fila queda amarilla, no suma y el total dice «Total parcial».</li>'
