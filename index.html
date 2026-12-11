@@ -3365,6 +3365,7 @@ function cuyGuia(){
     + guiaSec('Asientos', '<ul>'
       + '<li>Sub-solapas: <b>Registro de facturas</b> · <b>Pagos y gastos bancarios</b> · <b>Cierre de mes (dif. de cambio)</b>.</li>'
       + '<li>Exportar: «Para el contador UY ($U / US$)» (facturación y bancos en pesos uruguayos y dólares), «Archivo de importación» (4 hojas, para importar en Tango) o «Planilla para cargar en Tango» (renglones en US$ con el TC del día y los auxiliares, para cargar a mano).</li>'
+      + '<li><b>OP de Tesorería de Uruguay</b>: cuando una OG de Uruguay se paga por Santander UY, su OP en Tesorería <b>no hay que exportarla</b> de ahí (el asiento sale desde acá). Al anotar el N° de asiento del <b>pago</b> (el movimiento del banco vinculado a la factura de la OG) en Conciliación bancos o acá, ese N° se copia solo a la OP y pasa a «Registrado». No pisa un N° cargado a mano en la OP.</li>'
       + '<li>Después de cargarlos en Tango: tildar «En Tango» (o «Tildar visibles» / «Destildar todo») y anotar el N° de asiento. La planilla dice cuántos asientos hay tildados o pendientes.</li>'
       + '<li>Si aparece «Faltan datos para el asiento»: falta TC, cuenta o proveedor en el comprobante; completarlo y volver.</li></ul>')
     + guiaSec('Cierre de mes (diferencia de cambio)', 'En Asientos → «Cierre de mes». Se hace una vez por mes, <b>después de conciliar</b> bancos y de cargar las cotizaciones del último día hábil. Ajusta <b>bancos y Proveedores</b>; las cajas no se ajustan (lo pagado en efectivo queda al TC registrado).'
