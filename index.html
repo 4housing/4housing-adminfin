@@ -3391,6 +3391,7 @@ function cuyGuia(){
     + guiaSec('Proveedores, Clientes y Plan de cuentas', '<ul>'
       + '<li><b>Proveedores</b>: diccionario con código y RUT (ambos únicos; el RUT se guarda solo con dígitos). «Importar del Excel» o «Nuevo proveedor». Se <b>comparte con Compras</b>: un proveedor nuevo acá se crea solo en Compras (país Uruguay) y los que se cargan en Compras con país Uruguay aparecen acá; si se corrige el RUT de un lado, se corrige del otro. La base <b>no deja duplicados</b>: si el código o el RUT ya existen, el mensaje dice cuál es. Abajo se listan los comprobantes de proveedores que no están en el diccionario → «Agregar al diccionario».</li>'
       + '<li><b>Clientes</b>: igual; contrapartida por defecto 41000001.</li>'
+      + '<li><b>Contrapartida de una factura</b>: dejala vacía (o 21100001) si se paga contra Proveedores: el pago lleva su propio asiento. Solo cargá otra cuenta si la factura ya acredita directamente el banco o la caja; en ese caso el pago figura «en la factura» y no lleva asiento propio.</li>'
       + '<li><b>Plan de cuentas</b>: las cuentas que usa la app para armar los asientos (bancos, cajas, Proveedores, IVA, gastos bancarios, diferencia de cambio). La cuenta de gasto de cada factura se elige en Comprobantes.</li></ul>')
     + guiaSec('Quién puede hacer qué', 'Se define en el portal → Usuarios, sección «Contabilidad UY». Con «Editar» se carga y modifica; con «Ver» solo se consulta y se exporta.');
 }
@@ -4060,7 +4061,8 @@ function cuySugCuenta(r){
   return null;
 }
 // Contrapartida (deuda): la del comprobante si la tiene; si no, Proveedores
-const cuyClaveContra = r => String(r.cuenta_contra || '').trim() ? 'COD:' + String(r.cuenta_contra).trim() : 'PROVEEDORES';
+// Contrapartida vacía o igual a la cuenta de Proveedores (21100001) = PROVEEDORES: el pago lleva asiento propio (Debe Proveedores / Haber banco).
+const cuyClaveContra = r => { const c = String(r.cuenta_contra || '').trim(); return c && c !== cuyPlan('PROVEEDORES').codigo ? 'COD:' + c : 'PROVEEDORES'; };
 // Aux 02 EERR del rubro: el cargado en el Plan de cuentas; si no, la opción del diccionario con el mismo nombre (ej. "K) ESTRUCTURA")
 function cuyAuxEerr(rubro){
   const p = cuyPlan(cuyClaveRubro(rubro)); if (p.aux_eerr) return p.aux_eerr;
