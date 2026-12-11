@@ -3371,7 +3371,7 @@ function cuyGuia(){
     + guiaSec('Cierre de mes (diferencia de cambio)', 'En Asientos → «Cierre de mes». Se hace una vez por mes, <b>después de conciliar</b> bancos y de cargar las cotizaciones del último día hábil. Ajusta <b>bancos y Proveedores</b>; las cajas no se ajustan (lo pagado en efectivo queda al TC registrado).'
       + '<ol><li>Elegir el <b>Mes</b>.</li>'
       + '<li>Controlar el <b>TC de cierre</b> (AR$ por US$ del último día; viene sugerido del billete del día) y la cotización <b>BCU UYU/USD</b> del cierre que se muestra al lado. Si dice «falta», cargarla primero en Cotizaciones.</li>'
-      + '<li>En la tabla, por cuenta: saldo, US$ registrado, US$ real al cierre y <b>Ajuste DOL</b>; y el <b>Ajuste PES</b>. En «Saldo AR$ en Tango» escribí el saldo de la cuenta del mayor de Tango (si lo dejás vacío, usa un estimado de la app: cada movimiento × la cotización de su día; se indica debajo de cada celda) para controlar que la app y Tango coincidan en AR$. El <b>Ajuste AR$</b> es solo de la app: <b>no se asienta en Tango</b>, donde los AR$ quedan al TC de cada día.</li>'
+      + '<li>En la tabla, por cuenta: saldo, US$ registrado, US$ real al cierre y <b>Ajuste DOL</b>; y el <b>Ajuste PES</b>. En «Saldo AR$ en Tango» escribí el saldo de la cuenta del mayor de Tango <b>con el asiento DOL del mes ya cargado</b> (si lo dejás vacío, usa un estimado de la app: cada movimiento × la cotización de su día; se indica debajo de cada celda) para controlar que la app y Tango coincidan en AR$. El <b>Ajuste AR$</b> es solo de la app: <b>no se asienta en Tango</b>, donde los AR$ quedan al TC de cada día.</li>'
       + '<li>Abajo se ve la <b>diferencia de cambio</b> del mes en dos partes: lo que va a Tango (el asiento <b>DOL</b>: lo que cambió de valor en dólares lo que está en $U) y lo que queda solo en la app (AR$ = US$ × TC de cierre contra el saldo AR$ de Tango, acumulado desde que se empezó a llevar así; en Resultados el AR$ sigue igual que Tango y el ajuste se informa aparte).</li>'
       + '<li>«Planilla para cargar en Tango» y cargar el asiento DOL en Tango (no hay asiento PES).</li>'
       + '<li>Anotar el <b>N° asiento DOL</b> y tocar <b>Guardar cierre</b>. Al guardar, el saldo en US$ del mes siguiente parte del ya ajustado y el ajuste entra en Resultados.</li></ol>'
@@ -4392,7 +4392,9 @@ function cuyCierreCalc(mes, tc, arsIn){
     if (f.ajUsd != null && Math.abs(f.ajUsd) <= 0.01 && mes >= CUY_AJ_SIN_CENT) f.ajUsd = 0;
     f.arsCierre = f.usdReal == null || !tc ? null : r2(f.usdReal * tc);
     // Ajuste AR$ ACUMULADO respecto de Tango (que no lleva asiento PES) y, restando lo ya guardado en meses anteriores, el DEL MES (solo app)
-    f.ajArsAcum = f.ajUsd == null || f.arsCierre == null ? null : r2(f.arsCierre - (f.arsTango + f.ajUsd * tc));
+    // Si se escribió el saldo del mayor de Tango, ya incluye el asiento DOL del mes (no se vuelve a sumar); si es el estimado de la app, no lo incluye.
+    const delMayor = ai != null && ai !== '' && !isNaN(+ai);
+    f.ajArsAcum = f.ajUsd == null || f.arsCierre == null ? null : r2(f.arsCierre - (f.arsTango + (delMayor ? 0 : f.ajUsd * tc)));
     f.arsAppPrev = cuyAjPrevios(f.cuenta, mes).arsApp;
     f.ajArs = f.ajArsAcum == null ? null : r2(f.ajArsAcum - f.arsAppPrev);
   });
@@ -4626,7 +4628,7 @@ function cuyRenderCierre(){
     + '<div class="tools" style="flex-wrap:wrap;gap:8px"><span style="font-size:12px;color:var(--muted)">Mes</span><select class="tc-in" style="width:auto;text-align:left" id="ci-mes">' + meses.map(m => '<option value="' + m + '"' + (m === mes ? ' selected' : '') + '>' + esc(cuyMesTxt(m)) + '</option>').join('') + '</select>'
     + '<span style="font-size:12px;color:var(--muted)">TC de cierre (AR$ por US$, ' + fmtFecha(c.fin) + ')</span><input class="tc-in" style="width:110px" type="number" step="0.0001" id="ci-tc" value="' + esc(tmp.tc == null ? '' : tmp.tc) + '"' + (SP.editar ? '' : ' disabled') + '>'
     + '<span class="muted" style="font-size:12px">BCU (UYU/USD) del cierre: ' + (c.bcu ? fmtTC(c.bcu) + ' (' + fmtFecha(c.kU.fecha) + ')' : '<span class="warn">falta</span>') + '</span></div>'
-    + '<div class="tbl-hscroll"><table class="grid"><thead><tr><th>Cuenta</th><th>Saldo (moneda de la cuenta)</th><th>Registrado US$</th><th>Real US$ al cierre</th><th>Ajuste DOL (US$)</th><th>Saldo AR$ en Tango</th><th>AR$ revaluado (US$ × TC)</th><th>Ajuste AR$ del mes (solo app)</th></tr></thead><tbody>'
+    + '<div class="tbl-hscroll"><table class="grid"><thead><tr><th>Cuenta</th><th>Saldo (moneda de la cuenta)</th><th>Registrado US$</th><th>Real US$ al cierre</th><th>Ajuste DOL (US$)</th><th>Saldo AR$ en Tango (con el asiento DOL ya cargado)</th><th>AR$ revaluado (US$ × TC)</th><th>Ajuste AR$ del mes (solo app)</th></tr></thead><tbody>'
     + c.filas.map(fila).join('') + '</tbody><tfoot><tr><td colspan="4" class="num"><b>Totales</b></td><td class="num"><b>' + mon(tot('ajUsd'), 'USD') + '</b></td><td></td><td></td><td class="num"><b>' + mon(tot('ajArs'), 'ARS') + '</b></td></tr></tfoot></table></div>'
     + '<div style="padding:10px 14px"><b>Diferencia de cambio del mes:</b> en Tango (asiento DOL × TC) ' + (difT >= 0 ? 'ganancia' : 'pérdida') + ' de ' + fmtMon(Math.abs(r2(difT)), 'ARS') + ' · solo en la app (AR$) ' + (difA >= 0 ? 'ganancia' : 'pérdida') + ' de ' + fmtMon(Math.abs(r2(difA)), 'ARS') + ' <span class="muted">(no se carga en Tango)</span>'
     + (as.length ? as.map(asTxt).join('') : '<div class="muted" style="margin-top:6px">No hay nada para ajustar.</div>') + '</div>'
