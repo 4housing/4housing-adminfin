@@ -3371,10 +3371,10 @@ function cuyGuia(){
     + guiaSec('Cierre de mes (diferencia de cambio)', 'En Asientos → «Cierre de mes». Se hace una vez por mes, <b>después de conciliar</b> bancos y de cargar las cotizaciones del último día hábil. Ajusta <b>bancos y Proveedores</b>; las cajas no se ajustan (lo pagado en efectivo queda al TC registrado).'
       + '<ol><li>Elegir el <b>Mes</b>.</li>'
       + '<li>Controlar el <b>TC de cierre</b> (AR$ por US$ del último día; viene sugerido del billete del día) y la cotización <b>BCU UYU/USD</b> del cierre que se muestra al lado. Si dice «falta», cargarla primero en Cotizaciones.</li>'
-      + '<li>En la tabla, por cuenta: saldo, US$ registrado, US$ real al cierre y <b>Ajuste DOL</b>; y el <b>Ajuste PES</b>. Si querés que el ajuste PES parta del saldo real, escribí en «Saldo AR$ en Tango» el saldo de la cuenta del mayor de Tango (si lo dejás vacío, usa un estimado de la app: se indica debajo de cada celda).</li>'
-      + '<li>Abajo se ve el <b>resultado por diferencia de cambio</b> (ganancia o pérdida) y los dos asientos: <b>1) DOL</b> (lo que cambió de valor en dólares lo que está en $U) y <b>2) PES</b> (cada cuenta a saldo US$ × TC de cierre contra su saldo en AR$ de Tango).</li>'
-      + '<li>«Planilla para cargar en Tango» y cargar los asientos en Tango.</li>'
-      + '<li>Anotar el <b>N° asiento DOL</b> y el <b>N° asiento PES</b> y tocar <b>Guardar cierre</b>. Al guardar, el saldo en US$ del mes siguiente parte del ya ajustado y el ajuste entra en Resultados.</li></ol>'
+      + '<li>En la tabla, por cuenta: saldo, US$ registrado, US$ real al cierre y <b>Ajuste DOL</b>; y el <b>Ajuste PES</b>. En «Saldo AR$ en Tango» escribí el saldo de la cuenta del mayor de Tango (si lo dejás vacío, usa un estimado de la app: cada movimiento × la cotización de su día; se indica debajo de cada celda) para controlar que la app y Tango coincidan en AR$. El <b>Ajuste AR$</b> es solo de la app: <b>no se asienta en Tango</b>, donde los AR$ quedan al TC de cada día.</li>'
+      + '<li>Abajo se ve la <b>diferencia de cambio</b> del mes en dos partes: lo que va a Tango (el asiento <b>DOL</b>: lo que cambió de valor en dólares lo que está en $U) y lo que queda solo en la app (AR$ = US$ × TC de cierre contra el saldo AR$ de Tango, acumulado desde que se empezó a llevar así; en Resultados el AR$ sigue igual que Tango y el ajuste se informa aparte).</li>'
+      + '<li>«Planilla para cargar en Tango» y cargar el asiento DOL en Tango (no hay asiento PES).</li>'
+      + '<li>Anotar el <b>N° asiento DOL</b> y tocar <b>Guardar cierre</b>. Al guardar, el saldo en US$ del mes siguiente parte del ya ajustado y el ajuste entra en Resultados.</li></ol>'
       + '<div class="nota">No se puede guardar sin TC de cierre ni sin la cotización UYU/USD del cierre. Si salió un gasto bancario nuevo después de generar el ajuste, conviene esperar a conciliarlo y volver a mirar este cierre antes de guardarlo.</div>')
     + guiaSec('Resultados', '<ul>'
       + '<li>Estado de resultados en <b>US$, $U o AR$</b>, con rango <b>Desde / Hasta</b>. Se calcula solo con lo cargado en la app: <b>los mismos asientos que van a Tango</b> (comprobantes, pagos, gastos bancarios, cobranzas) más los <b>cierres de mes guardados</b>.</li>'
@@ -4345,11 +4345,13 @@ const cuyRegistrado = x => !!String(x.asiento_num || '').trim();
    mayor de Tango. Los ajustes guardados de meses anteriores se suman a lo registrado. */
 const cuyFinMes = mes => new Date(Date.UTC(+mes.slice(0,4), +mes.slice(5,7), 0)).toISOString().slice(0,10);
 const cuySigMes = mes => new Date(Date.UTC(+mes.slice(0,4), +mes.slice(5,7), 1)).toISOString().slice(0,10);
-function cuyAjPrevios(cuenta, mes){   // ajustes guardados de meses anteriores: { usd, ars }
-  let usd = 0, ars = 0;
+// Ajustes guardados de meses anteriores: { usd, ars, arsApp }. `ars` es lo que quedó en Tango (solo el asiento DOL × su TC);
+// `arsApp` es el ajuste en AR$ que vive solo en la app (el asiento PES ya no se carga en Tango).
+function cuyAjPrevios(cuenta, mes){
+  let usd = 0, ars = 0, app = 0;
   Object.values(CUY.ajustes || {}).forEach(a => { if (a.cuenta === cuenta && a.mes < mes) { const u = cuyNum(a.ajuste_usd) || 0;
-    usd += u; ars += u * (cuyNum(a.tc_cierre) || 0) + (cuyNum(a.ajuste_ars) || 0); } });
-  return { usd: r2(usd), ars: r2(ars) };
+    usd += u; ars += u * (cuyNum(a.tc_cierre) || 0); app += cuyNum(a.ajuste_ars) || 0; } });
+  return { usd: r2(usd), ars: r2(ars), arsApp: r2(app) };
 }
 const CUY_AJ_SIN_CENT = '2026-09';
 function cuyCierreCalc(mes, tc, arsIn){
@@ -4389,7 +4391,10 @@ function cuyCierreCalc(mes, tc, arsIn){
     // ±US$ 0,01 es redondeo (app vs. Tango): no se ajusta (desde sep 2026: el 634 se corrigió sin ese centavo).
     if (f.ajUsd != null && Math.abs(f.ajUsd) <= 0.01 && mes >= CUY_AJ_SIN_CENT) f.ajUsd = 0;
     f.arsCierre = f.usdReal == null || !tc ? null : r2(f.usdReal * tc);
-    f.ajArs = f.ajUsd == null || f.arsCierre == null ? null : r2(f.arsCierre - (f.arsTango + f.ajUsd * tc));
+    // Ajuste AR$ ACUMULADO respecto de Tango (que no lleva asiento PES) y, restando lo ya guardado en meses anteriores, el DEL MES (solo app)
+    f.ajArsAcum = f.ajUsd == null || f.arsCierre == null ? null : r2(f.arsCierre - (f.arsTango + f.ajUsd * tc));
+    f.arsAppPrev = cuyAjPrevios(f.cuenta, mes).arsApp;
+    f.ajArs = f.ajArsAcum == null ? null : r2(f.ajArsAcum - f.arsAppPrev);
   });
   return { mes, fin, tc, bcu, kU, filas };
 }
@@ -4402,7 +4407,8 @@ function cuyCierreAsientos(c){
     if (Math.abs(resto) >= 0.01) lineas.push({ clave: resto > 0 ? 'DIF_CAMBIO_NEG' : 'DIF_CAMBIO_POS', monto: resto, leyenda: ley(resto > 0 ? 'pérdida' : 'ganancia'), eerr: '' });
     return { id, fecha: c.fin, mon, tcFijo: c.tc, falta: [], concepto: ley(titulo), lineas };
   };
-  return [arma('AJ-DOL-' + c.mes, 'ajUsd', 'USD', 'DOL (pesos uruguayos)'), arma('AJ-PES-' + c.mes, 'ajArs', 'ARS', 'PES (peso argentino)')].filter(Boolean);
+  // Solo el asiento DOL va a Tango. El ajuste en AR$ no se asienta en Tango: queda únicamente en la app (columna «Ajuste AR$»).
+  return [arma('AJ-DOL-' + c.mes, 'ajUsd', 'USD', 'DOL (pesos uruguayos)')].filter(Boolean);
 }
 // ===== Resultados: ventas, gastos (CMV / estructura), resultado neto e IVA en US$, $U y AR$ =====
 // Sale de los mismos asientos que van a Tango (DOL), de su gemelo en pesos uruguayos (el del contador UY) y de los
@@ -4452,11 +4458,10 @@ function cuyResCalc(desde, hasta){
   const porMes = {};
   Object.values(CUY.ajustes || {}).filter(a => enRango(a.mes + '-01') && !cuyEsEfectivo(a.cuenta)).forEach(a => {
     const u = cuyNum(a.ajuste_usd) || 0, pe = cuyNum(a.ajuste_ars) || 0, tc = cuyNum(a.tc_cierre) || 0, cod = a.codigo || cuyPlan(a.cuenta === 'Proveedores' ? 'PROVEEDORES' : 'CUENTA:' + a.cuenta).codigo || a.cuenta;
-    add('pat', cod, 'usd', u); add('pat', cod, 'ars', u * tc + pe);
+    add('pat', cod, 'usd', u); add('pat', cod, 'ars', u * tc);   // AR$ como Tango: el ajuste AR$ (pe) es solo de la app
     const p = porMes[a.mes] = porMes[a.mes] || { u: 0, pe: 0, tc }; p.u += u; p.pe += pe; });
   Object.values(porMes).forEach(p => {
     if (r2(p.u)) { const c = p.u > 0 ? '42000002' : '58000002'; add('dif', c, 'usd', -p.u); add('dif', c, 'ars', -p.u * p.tc); }
-    if (r2(p.pe)) { const c = p.pe > 0 ? '42000002' : '58000002'; add('dif', c, 'ars', -p.pe); }
   });
   const filas = Object.values(acc).map(f => Object.assign(f, { usd: r2(f.usd), uyu: r2(f.uyu), ars: r2(f.ars), nombre: (cuyDicCta(f.cod) || {}).desc || '' }))
     .sort((a,b) => a.cod.localeCompare(b.cod));
@@ -4467,7 +4472,7 @@ function cuyResCalc(desde, hasta){
     const libro = r2(movs.reduce((a, m) => a + (+m.importe || 0), 0)), res = r2(filas.filter(f => f.cod === cod).reduce((a, f) => a + f[k], 0));
     return { cuenta: ct.n, cod, mon: ct.mon === 'USD' ? 'USD' : 'UYU', libro, res, dif: r2(libro - res), fuera: fuera.filter(x => x.m.cuenta === ct.n) };
   }).filter(Boolean);
-  return { filas, sinTc, sinCta, sinArs, conTango, conBillete, conBil, hayTango: Object.keys(tg).length > 0, control, ajustes: Object.keys(porMes).sort() };
+  return { filas, sinTc, sinCta, sinArs, conTango, conBillete, conBil, hayTango: Object.keys(tg).length > 0, control, ajustes: Object.keys(porMes).sort(), arsApp: r2(Object.values(porMes).reduce((a, p) => a + p.pe, 0)) };
 }
 // Lee la exportación de Tango (Asientos contables: hojas "Asientos contables" y "Cotizaciones") y guarda la cotización de cada asiento
 function cuyTangoCotImportar(){
@@ -4538,7 +4543,7 @@ function cuyRenderRes(){
         + c.conBil.map(o => '<div class="it">' + fmtFecha(o.x.fecha) + ' · ' + esc(o.desc) + ' · US$ ' + fmtNum(o.usd) + ' · billete ' + fmtTC(o.tc) + ' · N° asiento: <b>' + esc(o.x.asiento_num || '(vacío)') + '</b>'
           + (SP.editar ? ' <button class="btn ghost sm" data-rs-ed="' + (o.fac ? 'f' : 'm') + ':' + esc(o.x.id) + '">Editar</button>' : '') + '</div>').join('') + '</div></details>' : '')
     + '</div>'
-    + '<div class="card">' + cardH('Resultados', c.ajustes.length ? 'Incluye el ajuste de cierre de ' + c.ajustes.map(cuyMesTxt).join(', ') : 'Sin cierres de mes guardados en el período')
+    + '<div class="card">' + cardH('Resultados', (c.ajustes.length ? 'Incluye el ajuste de cierre de ' + c.ajustes.map(cuyMesTxt).join(', ') : 'Sin cierres de mes guardados en el período') + (c.arsApp ? ' · AR$ como Tango (sin revaluar); el ajuste AR$ solo de la app es ' + fmtMon(c.arsApp, 'ARS') + ' (' + (c.arsApp > 0 ? 'ganancia' : 'pérdida') + ', no incluido)' : ''))
     + '<div class="tools" style="flex-wrap:wrap;gap:8px"><span style="font-size:12px;color:var(--muted)">Desde</span><select class="tc-in" style="width:auto;text-align:left" id="rs-desde">' + opts(par.desde, 'el inicio') + '</select>'
     + '<span style="font-size:12px;color:var(--muted)">hasta</span><select class="tc-in" style="width:auto;text-align:left" id="rs-hasta">' + opts(par.hasta, 'hoy') + '</select></div>'
     + '<div class="tbl-hscroll"><table class="grid"><thead><tr><th>Concepto</th><th>US$</th><th>$U</th><th>AR$</th></tr></thead><tbody>'
@@ -4601,9 +4606,9 @@ function cuyRenderCierre(){
   const mes = CUY.cierreMes, guardado = Object.values(CUY.ajustes || {}).filter(a => a.mes === mes);
   CUY.cierreTmp = CUY.cierreTmp || {};
   if (!CUY.cierreTmp[mes]) { const g0 = guardado[0], ars = {}; guardado.forEach(a => { if (cuyNum(a.ars_tango) != null) ars[a.cuenta] = +a.ars_tango; });
-    const b = cuyBilleteDia(cuyFinMes(mes)); CUY.cierreTmp[mes] = { tc: g0 && cuyNum(g0.tc_cierre) ? +g0.tc_cierre : (b ? b.v : null), ars, dol: (g0 && g0.asiento_dol) || '', pes: (g0 && g0.asiento_pes) || '' }; }
+    const b = cuyBilleteDia(cuyFinMes(mes)); CUY.cierreTmp[mes] = { tc: g0 && cuyNum(g0.tc_cierre) ? +g0.tc_cierre : (b ? b.v : null), ars, dol: (g0 && g0.asiento_dol) || '' }; }
   const tmp = CUY.cierreTmp[mes], c = cuyCierreCalc(mes, tmp.tc, tmp.ars), as = cuyCierreAsientos(c);
-  const tot = k => r2(c.filas.reduce((a,f) => a + (f[k] || 0), 0)), dif = tot('ajUsd') * (tmp.tc || 0) + tot('ajArs');
+  const tot = k => r2(c.filas.reduce((a,f) => a + (f[k] || 0), 0)), difT = tot('ajUsd') * (tmp.tc || 0), difA = tot('ajArs');
   const mon = (v, m) => v == null ? '—' : fmtMon(v, m), ed = SP.editar && !CUY.ajErr;
   const fila = f => '<tr' + (f.falta ? ' class="revisar"' : '') + '><td><b>' + esc(f.cuenta) + '</b><div class="muted">' + esc(f.codigo) + (f.falta ? ' · <span class="warn">falta alguna cotización</span>' : '') + '</div></td>'
     + '<td class="num">' + (f.saldo == null ? '—' : mon(f.saldo, f.mon)) + (f.saldo != null && f.mon === 'UYU' ? '<div class="muted">' + (f.deExtracto ? 'extracto' : 'libros') + '</div>' : '') + '</td>'
@@ -4611,35 +4616,35 @@ function cuyRenderCierre(){
     + '<td class="num"><b>' + (f.ajUsd && Math.abs(f.ajUsd) >= 0.01 ? mon(f.ajUsd, 'USD') : '—') + '</b></td>'
     + '<td class="num">' + (SP.editar ? '<input class="tc-in" style="width:130px" type="number" step="0.01" data-cars="' + esc(f.cuenta) + '" value="' + esc(tmp.ars[f.cuenta] != null ? tmp.ars[f.cuenta] : '') + '" placeholder="' + esc(fmtNum(f.arsEst)) + '">' : mon(f.arsTango, 'ARS'))
     + '<div class="muted">' + (tmp.ars[f.cuenta] != null ? 'del mayor de Tango' : 'estimado por la app') + '</div></td>'
-    + '<td class="num">' + mon(f.arsCierre, 'ARS') + '</td><td class="num"><b>' + (f.ajArs && Math.abs(f.ajArs) >= 0.01 ? mon(f.ajArs, 'ARS') : '—') + '</b></td></tr>';
+    + '<td class="num">' + mon(f.arsCierre, 'ARS') + '</td><td class="num"><b>' + (f.ajArs && Math.abs(f.ajArs) >= 0.01 ? mon(f.ajArs, 'ARS') : '—') + '</b>' + (f.ajArsAcum != null && Math.abs(f.arsAppPrev) >= 0.01 ? '<div class="muted">acumulado ' + mon(f.ajArsAcum, 'ARS') + '</div>' : '') + '</td></tr>';
   const asTxt = a => '<div style="margin-top:8px"><b>' + esc(a.concepto) + '</b> · TC ' + fmtTC(tmp.tc || 0) + '<table class="grid" style="margin-top:4px"><tbody>'
     + a.lineas.map(l => { const p = cuyPlan(l.clave); return '<tr><td>' + esc(p.codigo || '') + ' · ' + esc(p.nombre || l.clave) + '</td><td class="num">' + (l.monto > 0 ? fmtMon(l.monto, a.mon) : '') + '</td><td class="num">' + (l.monto < 0 ? fmtMon(-l.monto, a.mon) : '') + '</td></tr>'; }).join('') + '</tbody></table></div>';
   $main.innerHTML = cuyTabs() + cuyAsSub()
-    + '<div class="meta-bar">Ajuste de fin de mes de los <b>bancos y Proveedores</b> (las cajas no se ajustan: lo pagado en efectivo queda al TC registrado). <b>1) Asiento en DOL</b>: lo que cambió de valor en dólares lo que está en pesos uruguayos (saldo en $U ÷ BCU del último día hábil). <b>2) Asiento en PES</b>: cada cuenta a saldo US$ × TC de cierre, contra su saldo en AR$ en Tango. Contrapartida 42000002 / 58000002. El <b>IVA crédito fiscal no se ajusta</b> (queda en pesos uruguayos).'
+    + '<div class="meta-bar">Ajuste de fin de mes de los <b>bancos y Proveedores</b> (las cajas no se ajustan: lo pagado en efectivo queda al TC registrado). <b>1) Asiento en DOL</b>: lo que cambió de valor en dólares lo que está en pesos uruguayos (saldo en $U ÷ BCU del último día hábil). <b>2) Ajuste AR$ (solo en la app, <u>no se asienta en Tango</u>)</b>: cada cuenta a saldo US$ × TC de cierre, contra su saldo en AR$ de Tango (que queda al TC de cada día). Contrapartida del asiento DOL: 42000002 / 58000002. El <b>IVA crédito fiscal no se ajusta</b> (queda en pesos uruguayos).'
     + (CUY.ajErr ? '<br><span class="warn">No se puede guardar el cierre: falta correr sql/2026-10_contabilidad_uy_ajuste_cierre.sql (' + esc(CUY.ajErr) + ').</span>' : '') + '</div>'
     + '<div class="card">' + cardH('Cierre de ' + cuyMesTxt(mes), guardado.length ? 'Guardado: el saldo en US$ del mes siguiente ya parte del ajustado.' : 'Todavía sin guardar.')
     + '<div class="tools" style="flex-wrap:wrap;gap:8px"><span style="font-size:12px;color:var(--muted)">Mes</span><select class="tc-in" style="width:auto;text-align:left" id="ci-mes">' + meses.map(m => '<option value="' + m + '"' + (m === mes ? ' selected' : '') + '>' + esc(cuyMesTxt(m)) + '</option>').join('') + '</select>'
     + '<span style="font-size:12px;color:var(--muted)">TC de cierre (AR$ por US$, ' + fmtFecha(c.fin) + ')</span><input class="tc-in" style="width:110px" type="number" step="0.0001" id="ci-tc" value="' + esc(tmp.tc == null ? '' : tmp.tc) + '"' + (SP.editar ? '' : ' disabled') + '>'
     + '<span class="muted" style="font-size:12px">BCU (UYU/USD) del cierre: ' + (c.bcu ? fmtTC(c.bcu) + ' (' + fmtFecha(c.kU.fecha) + ')' : '<span class="warn">falta</span>') + '</span></div>'
-    + '<div class="tbl-hscroll"><table class="grid"><thead><tr><th>Cuenta</th><th>Saldo (moneda de la cuenta)</th><th>Registrado US$</th><th>Real US$ al cierre</th><th>Ajuste DOL (US$)</th><th>Saldo AR$ en Tango</th><th>AR$ al cierre (US$ × TC)</th><th>Ajuste PES (AR$)</th></tr></thead><tbody>'
+    + '<div class="tbl-hscroll"><table class="grid"><thead><tr><th>Cuenta</th><th>Saldo (moneda de la cuenta)</th><th>Registrado US$</th><th>Real US$ al cierre</th><th>Ajuste DOL (US$)</th><th>Saldo AR$ en Tango</th><th>AR$ revaluado (US$ × TC)</th><th>Ajuste AR$ del mes (solo app)</th></tr></thead><tbody>'
     + c.filas.map(fila).join('') + '</tbody><tfoot><tr><td colspan="4" class="num"><b>Totales</b></td><td class="num"><b>' + mon(tot('ajUsd'), 'USD') + '</b></td><td></td><td></td><td class="num"><b>' + mon(tot('ajArs'), 'ARS') + '</b></td></tr></tfoot></table></div>'
-    + '<div style="padding:10px 14px"><b>Resultado por diferencia de cambio del mes:</b> ' + (dif >= 0 ? 'ganancia' : 'pérdida') + ' de ' + fmtMon(Math.abs(r2(dif)), 'ARS') + ' <span class="muted">(DOL × TC + PES)</span>'
+    + '<div style="padding:10px 14px"><b>Diferencia de cambio del mes:</b> en Tango (asiento DOL × TC) ' + (difT >= 0 ? 'ganancia' : 'pérdida') + ' de ' + fmtMon(Math.abs(r2(difT)), 'ARS') + ' · solo en la app (AR$) ' + (difA >= 0 ? 'ganancia' : 'pérdida') + ' de ' + fmtMon(Math.abs(r2(difA)), 'ARS') + ' <span class="muted">(no se carga en Tango)</span>'
     + (as.length ? as.map(asTxt).join('') : '<div class="muted" style="margin-top:6px">No hay nada para ajustar.</div>') + '</div>'
     + '<div class="tools" style="flex-wrap:wrap;gap:8px">' + (as.length ? '<button class="btn" id="ci-xls">' + ICO.xls + 'Planilla para cargar en Tango</button>' : '')
-    + (ed ? '<span style="font-size:12px;color:var(--muted);margin-left:auto">N° asiento DOL</span><input class="tc-in" style="width:90px;text-align:left" id="ci-ndol" value="' + esc(tmp.dol) + '"><span style="font-size:12px;color:var(--muted)">N° asiento PES</span><input class="tc-in" style="width:90px;text-align:left" id="ci-npes" value="' + esc(tmp.pes) + '"><button class="btn" id="ci-save">Guardar cierre</button>' : '')
+    + (ed ? '<span style="font-size:12px;color:var(--muted);margin-left:auto">N° asiento DOL</span><input class="tc-in" style="width:90px;text-align:left" id="ci-ndol" value="' + esc(tmp.dol) + '"><button class="btn" id="ci-save">Guardar cierre</button>' : '')
     + '</div></div>';
   cuyTabsEventos(); cuyAsSubEventos();
   const $ = i => document.getElementById(i);
   $('ci-mes').addEventListener('change', e => { CUY.cierreMes = e.target.value; cuyRender(); });
   if ($('ci-tc')) $('ci-tc').addEventListener('change', e => { tmp.tc = e.target.value === '' ? null : +e.target.value; cuyRender(); });
   $main.querySelectorAll('[data-cars]').forEach(i => i.addEventListener('change', () => { if (i.value === '') delete tmp.ars[i.dataset.cars]; else tmp.ars[i.dataset.cars] = +i.value; cuyRender(); }));
-  ['ci-ndol', 'ci-npes'].forEach(id => { const i = $(id); if (i) i.addEventListener('input', () => { tmp[id === 'ci-ndol' ? 'dol' : 'pes'] = i.value.trim(); }); });
+  ['ci-ndol'].forEach(id => { const i = $(id); if (i) i.addEventListener('input', () => { tmp.dol = i.value.trim(); }); });
   if ($('ci-xls')) $('ci-xls').addEventListener('click', () => cuyAsientoExportar(as, 'Asiento_UY_ajuste_dif_cambio_' + mes, cuyAsientoManual));
   if ($('ci-save')) $('ci-save').addEventListener('click', async () => {
     if (!tmp.tc) { toast('Falta el TC de cierre'); return; }
     if (c.filas.some(f => f.usdReal == null)) { toast('Falta la cotización UYU/USD (BCU) del cierre: cargala en Cotizaciones'); return; }
     const filas = c.filas.map(f => ({ mes, cuenta: f.cuenta, codigo: f.codigo, usd_registrado: f.usdReg, usd_real: f.usdReal, ars_tango: f.arsTango, tc_cierre: tmp.tc, uyu_usd_cierre: c.bcu,
-      ajuste_usd: f.ajUsd, ajuste_ars: f.ajArs, asiento_dol: tmp.dol || null, asiento_pes: tmp.pes || null }));
+      ajuste_usd: f.ajUsd, ajuste_ars: f.ajArs, asiento_dol: tmp.dol || null, asiento_pes: null }));   // el AR$ no se asienta en Tango
     try { const { data, error } = await sb.from(CUY_AJ_T).upsert(filas, { onConflict:'mes,cuenta' }).select(); if (error) throw error; if (!data || !data.length) throw new Error('sin permiso de edición.');
       data.forEach(a => { CUY.ajustes[a.cuenta + '|' + a.mes] = a; });
       // si quedó guardado un ajuste de caja de antes (las cajas ya no se ajustan), se borra
