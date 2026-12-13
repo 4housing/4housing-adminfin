@@ -3402,7 +3402,7 @@ function cuyGuia(){
       + '<li>En AR$ se usa la cotización de Tango cuando está cargada y, si no, el billete del día: arriba dice cuántos asientos usaron cada una. <b>Importar cotizaciones de Tango</b>: se sube la exportación de <b>Asientos contables</b> de Tango; guarda la cotización con la que quedó cada asiento y Resultados la usa en el AR$ de los comprobantes y movimientos que tienen ese N° de asiento.</li>'
       + '<li>Debajo: <b>Saldos de las cuentas patrimoniales</b> (bancos, cajas, Proveedores, etc.) y <b>Control: bancos y cajas</b>, que compara el saldo según los movimientos de cada cuenta; si hay filas con aviso, «Editar» abre el comprobante o movimiento para corregirlo.</li>'
       + '<li><b>CMV</b>: entran los rubros de costo (B, D, F, H) y las cuentas de módulos <b>124000xx</b> (Módulo básico, revestimiento, aberturas, materiales…) cargadas con un rubro de costo, igual que el EERR de Tango; Módulo equipamiento (12400004) siempre. Si una factura de módulos no tiene rubro de costo, queda en las cuentas patrimoniales.</li>'
-      + '<li><b>Proyección: hitos por facturar</b>: cargá cada hito con su <b>neto en US$</b> (el IVA se calcula con la tasa de la sección 4) y, si querés, un <b>costo estimado</b>. La tabla compara el resultado y el IVA <b>reales del período</b> contra el <b>proyectado</b> (saldo de IVA negativo = crédito a favor). Tildá o destildá «Sumar» para probar escenarios. Es solo una proyección: no se asienta en Tango ni toca los cierres, y los hitos quedan guardados <b>solo en este navegador</b>. Va en el Excel si hay hitos sumados.</li>'
+      + '<li><b>Proyección: hitos por facturar</b>: cargá cada hito con su <b>neto en US$</b> (el IVA se calcula con la tasa de la sección 4) y, si querés, un <b>costo estimado</b>. La tabla compara el resultado y el IVA <b>reales del período</b> contra el <b>proyectado</b> (saldo de IVA negativo = crédito a favor). Tildá o destildá «Sumar» para probar escenarios. Es solo una proyección: no se asienta en Tango ni toca los cierres, y los hitos quedan guardados <b>solo en este navegador</b>. Debajo suma el <b>IRAE estimado</b> (tasa editable, por defecto 25 %, <b>no verificada</b>; sobre el resultado contable y solo si hay ganancia), descuenta el <b>anticipo de IRAE a favor</b> (saldo de la cuenta 11520002) y da el IRAE a pagar estimado y el resultado después de IRAE. Va en el Excel si hay hitos sumados.</li>'
       + '<li><b>Exportar Excel</b> baja el resultado.</li></ul>')
     + guiaSec('Cotizaciones', '<ul>'
       + '<li>Una fila por día: <b>ARS por USD</b>, <b>UYU por USD (BCU / DGI)</b>, <b>ARS por UYU</b>, cuántas facturas y movimientos usan esa fecha y el estado.</li>'
@@ -4543,8 +4543,8 @@ function cuyTangoCotImportar(){
 }
 function cuyRenderRes(){
   const meses = [...new Set(CUY.movs.map(m => String(m.fecha).slice(0,7)).concat(CUY.lista.map(r => String(r.fecha).slice(0,7))))].filter(m => /^\d{4}-\d{2}$/.test(m)).sort();
-  let par = CUY.resPar; if (!par) { par = { desde: '', hasta: '', piva: 22, incl: true }; try { Object.assign(par, JSON.parse(localStorage.getItem('adminfin:cuyres') || '{}')); } catch(e) {} CUY.resPar = par; }
-  const guardar = () => { try { localStorage.setItem('adminfin:cuyres', JSON.stringify({ piva: par.piva, incl: par.incl })); } catch(e) {} };
+  let par = CUY.resPar; if (!par) { par = { desde: '', hasta: '', piva: 22, incl: true, irae: 25 }; try { Object.assign(par, JSON.parse(localStorage.getItem('adminfin:cuyres') || '{}')); } catch(e) {} CUY.resPar = par; }
+  const guardar = () => { try { localStorage.setItem('adminfin:cuyres', JSON.stringify({ piva: par.piva, incl: par.incl, irae: par.irae })); } catch(e) {} };
   const c = cuyResCalc(par.desde, par.hasta), MON = [['usd','USD'], ['uyu','UYU'], ['ars','ARS']];
   const de = g => c.filas.filter(f => f.g === g), suma = (fs, k, s) => r2(fs.reduce((a,f) => a + s * f[k], 0));
   const tot = (g, s) => { const fs = de(g); return { usd: suma(fs,'usd',s), uyu: suma(fs,'uyu',s), ars: suma(fs,'ars',s) }; };
@@ -4560,7 +4560,10 @@ function cuyRenderRes(){
   const guardarH = () => { try { localStorage.setItem('adminfin:cuyhitos', JSON.stringify(hit)); } catch(e) {} };
   const hAct = hit.filter(h => h.on !== false), pH = (+par.piva || 0) / 100, hIvaDe = h => r2((+h.neto || 0) * pH);
   const hNeto = r2(hAct.reduce((a_, h) => a_ + (+h.neto || 0), 0)), hIva = r2(hAct.reduce((a_, h) => a_ + hIvaDe(h), 0)), hCos = r2(hAct.reduce((a_, h) => a_ + (+h.costo || 0), 0));
+  // IRAE estimado (supuesto: tasa editable, sobre el resultado contable; no verificado con el contador) y anticipo a favor = saldo de 11520002
+  const tasaI = (par.irae == null || par.irae === '' ? 25 : +par.irae) / 100, antI = r2(de('pat').filter(f => f.cod === '11520002').reduce((a_, f) => a_ + f.usd, 0));
   const pr = { ven: r2(venNet.usd + hNeto), gas: r2(gas.usd + hCos), rnet: r2(rnet.usd + hNeto - hCos), df: r2(df.usd + hIva), sal: r2(sal.usd + hIva) };
+  const irR = r2(Math.max(rnet.usd, 0) * tasaI), irP = r2(Math.max(pr.rnet, 0) * tasaI);
   const tdM = o => MON.map(([k, m]) => '<td class="num">' + fmtMon(o[k], m) + '</td>').join('');
   const filaCta = (f, s) => '<tr><td style="padding-left:22px">' + esc(f.cod) + ' · ' + esc(f.nombre) + '</td>' + tdM({ usd: s * f.usd, uyu: s * f.uyu, ars: s * f.ars }) + '</tr>';
   const filaTot = (t, o, cls) => '<tr class="' + (cls || '') + '"><td><b>' + t + '</b></td>' + MON.map(([k, m]) => '<td class="num"><b>' + fmtMon(o[k], m) + '</b></td>').join('') + '</tr>';
@@ -4609,9 +4612,12 @@ function cuyRenderRes(){
         + '<td><input class="tc-in" style="width:110px" type="number" step="0.01" data-hc="' + i + '" value="' + esc(h.costo == null ? '' : h.costo) + '"></td><td><button class="btn ghost sm" data-hdel="' + i + '">Quitar</button></td></tr>').join('') : '<tr><td colspan="6" class="muted">Todavía no cargaste hitos.</td></tr>')
     + '</tbody></table></div><div class="tools"><button class="btn ghost" id="rs-hadd">+ Agregar hito</button></div>'
     + (hAct.length ? '<div class="tbl-hscroll"><table class="grid"><thead><tr><th>US$</th><th>Real (período)</th><th>Hitos</th><th>Proyectado</th></tr></thead><tbody>'
-        + [['Ventas netas', venNet.usd, hNeto, pr.ven], ['Gastos (CMV + estructura)', gas.usd, hCos, pr.gas], ['Diferencia de cambio neta', dif.usd, 0, dif.usd], ['RESULTADO NETO', rnet.usd, r2(hNeto - hCos), pr.rnet], ['IVA débito fiscal', df.usd, hIva, pr.df], ['IVA crédito fiscal', ivaCf.usd, 0, ivaCf.usd], ['Saldo de IVA (DF − CF): positivo = a pagar, negativo = crédito a favor', sal.usd, hIva, pr.sal]]
-          .map(x => '<tr' + (x[0] === 'RESULTADO NETO' ? ' class="revisar"' : '') + '><td>' + (/^(RESULTADO|Saldo)/.test(x[0]) ? '<b>' + x[0] + '</b>' : x[0]) + '</td>' + [x[1], x[2], x[3]].map(v => '<td class="num">' + (/^(RESULTADO|Saldo)/.test(x[0]) ? '<b>' + fmtMon(v, 'USD') + '</b>' : fmtMon(v, 'USD')) + '</td>').join('') + '</tr>').join('')
+        + [['Ventas netas', venNet.usd, hNeto, pr.ven], ['Gastos (CMV + estructura)', gas.usd, hCos, pr.gas], ['Diferencia de cambio neta', dif.usd, 0, dif.usd], ['RESULTADO NETO', rnet.usd, r2(hNeto - hCos), pr.rnet], ['IVA débito fiscal', df.usd, hIva, pr.df], ['IVA crédito fiscal', ivaCf.usd, 0, ivaCf.usd], ['Saldo de IVA (DF − CF): positivo = a pagar, negativo = crédito a favor', sal.usd, hIva, pr.sal],
+            ['IRAE estimado (' + r2(tasaI * 100) + ' % si hay ganancia)', irR, r2(irP - irR), irP], ['− Anticipo de IRAE a favor (11520002)', -antI, 0, -antI],
+            ['IRAE a pagar estimado (negativo = a favor)', r2(irR - antI), r2(irP - irR), r2(irP - antI)], ['RESULTADO DESPUÉS DE IRAE', r2(rnet.usd - irR), r2(pr.rnet - irP - rnet.usd + irR), r2(pr.rnet - irP)]]
+          .map(x => '<tr' + (x[0] === 'RESULTADO NETO' ? ' class="revisar"' : '') + '><td>' + (/^(RESULTADO|Saldo|IRAE a pagar)/.test(x[0]) ? '<b>' + x[0] + '</b>' : x[0]) + '</td>' + [x[1], x[2], x[3]].map(v => '<td class="num">' + (/^(RESULTADO|Saldo|IRAE a pagar)/.test(x[0]) ? '<b>' + fmtMon(v, 'USD') + '</b>' : fmtMon(v, 'USD')) + '</td>').join('') + '</tr>').join('')
         + '</tbody></table></div>' : '')
+    + '<div style="padding:8px 14px;font-size:12.5px">Tasa de IRAE estimada <input class="tc-in" style="width:60px" type="number" step="0.5" id="rs-irae" value="' + esc(par.irae) + '"> % <span class="warn">(supuesto, no verificado: confirmar con el contador UY)</span> · se aplica al resultado contable, sin ajustes fiscales, y solo si hay ganancia · el anticipo es el saldo de 11520002 del período.</div>'
     + '<div style="padding:8px 14px;font-size:12px;color:var(--muted)">El IVA de cada hito = neto × la tasa de la sección 4. El costo estimado es opcional: si lo dejás vacío, el resultado proyectado es bruto de esos ingresos. No incluye costos de módulos que estén en el activo (124000xx) ni compras futuras.</div></div>'
     + '<div class="card">' + cardH('Saldos de las cuentas patrimoniales', 'Debe − Haber de lo registrado en el período (bancos, cajas, Proveedores y otras). Positivo = deudor.')
     + '<div class="tbl-hscroll"><table class="grid"><thead><tr><th>Cuenta</th><th>US$</th><th>$U</th><th>AR$</th></tr></thead><tbody>'
@@ -4633,6 +4639,7 @@ function cuyRenderRes(){
   $('rs-hasta').addEventListener('change', e => { par.hasta = e.target.value; cuyRender(); });
   $('rs-piva').addEventListener('change', e => { par.piva = e.target.value === '' ? 0 : +e.target.value; guardar(); cuyRender(); });
   $('rs-incl').addEventListener('change', e => { par.incl = e.target.checked; guardar(); cuyRender(); });
+  $('rs-irae').addEventListener('change', e => { par.irae = e.target.value === '' ? 25 : +e.target.value; guardar(); cuyRender(); });
   $('rs-hadd').addEventListener('click', () => { hit.push({ n: 'Hito ' + (hit.length + 1), neto: null, costo: null, on: true }); guardarH(); cuyRender(); });
   $main.querySelectorAll('[data-hon]').forEach(i => i.addEventListener('change', () => { hit[+i.dataset.hon].on = i.checked; guardarH(); cuyRender(); }));
   $main.querySelectorAll('[data-hn]').forEach(i => i.addEventListener('change', () => { hit[+i.dataset.hn].n = i.value; guardarH(); }));
@@ -4650,7 +4657,7 @@ function cuyRenderRes(){
     aoa.push(['3. RESULTADO NETO']); fa('Resultado operativo (ventas netas − gastos)', rop); de('dif').forEach(f => fc(f, -1)); fa('Diferencia de cambio neta', dif); fa('RESULTADO NETO', rnet);
     aoa.push(['4. IVA']); fa('IVA débito fiscal proyectado (' + par.piva + ' %' + (par.incl ? ', incluido en lo cobrado' : ', sobre lo cobrado') + ')', df); fa('IVA crédito fiscal', ivaCf); fa('Saldo de IVA (DF − CF)', sal);
     if (hAct.length) { aoa.push([], ['PROYECCIÓN (no asentada en Tango): hitos por facturar, solo US$']); hAct.forEach(h => aoa.push([h.n || 'Hito', '', +h.neto || 0, null, null]));
-      aoa.push(['Ventas netas proyectadas', '', pr.ven], ['Gastos proyectados', '', pr.gas], ['RESULTADO NETO proyectado', '', pr.rnet], ['IVA débito fiscal proyectado', '', pr.df], ['Saldo de IVA proyectado (DF − CF; negativo = a favor)', '', pr.sal]); }
+      aoa.push(['Ventas netas proyectadas', '', pr.ven], ['Gastos proyectados', '', pr.gas], ['RESULTADO NETO proyectado', '', pr.rnet], ['IVA débito fiscal proyectado', '', pr.df], ['Saldo de IVA proyectado (DF − CF; negativo = a favor)', '', pr.sal], ['IRAE estimado proyectado (' + r2(tasaI * 100) + ' %, no verificado)', '', irP], ['Anticipo de IRAE a favor (11520002)', '', antI], ['IRAE a pagar estimado', '', r2(irP - antI)], ['RESULTADO DESPUÉS DE IRAE proyectado', '', r2(pr.rnet - irP)]); }
     aoa.push([], ['CUENTAS PATRIMONIALES (Debe − Haber)']); pat.forEach(f => fc(f, 1));
     aoa.push([], ['US$ = asiento en DOL; $U = asiento en pesos uruguayos (montos originales); AR$ = US$ × billete del día. Incluye los cierres de mes guardados.']);
     const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = [{ wch: 52 }, { wch: 11 }, { wch: 16 }, { wch: 18 }, { wch: 20 }];
