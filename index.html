@@ -3068,6 +3068,7 @@ const CUY_PLAN_DEF = {
   'CUENTA:Efectivo pesos':  { codigo:'11110082', nombre:'CAJA PESOS UY' },
   'PROVEEDORES':            { codigo:'21100001', nombre:'Proveedores' },
   'IVA_COMPRAS':            { codigo:'11510001', nombre:'IVA Credito Fiscal' },
+  'ANTICIPO_PROV':          { codigo:'11600003', nombre:'Anticipo a Proveedores' },   // saldo a favor con un proveedor: pago en US$ que supera sus facturas en US$ (Micaela, dic 2026)
   'CLASIF:GASTOS BANCARIOS':{ codigo:'55000005', nombre:'Gastos Bancarios', aux_eerr:'20' },   // aux. 02 = K) ESTRUCTURA siempre (Micaela, oct 2026)
   'DIF_CAMBIO_POS':         { codigo:'42000002', nombre:'Diferencia de c° positiva', aux_eerr:'11' },   // aux. 02 = J) OTROS INGRESOS (Micaela, oct 2026); solo aux. 02
   'DIF_CAMBIO_NEG':         { codigo:'58000002', nombre:'Diferencia de c° negativa', aux_eerr:'21' },   // aux. 02 = J) OTROS EGRESOS (Micaela, oct 2026); solo aux. 02
@@ -3246,6 +3247,23 @@ const cuyMovCta = m => { const f = c => { const k = String(c || '').trim(); if (
   if (String(m.contrapartida || '').trim()) return f(m.contrapartida);
   const fs = [...new Set(cuyCompDeMov(m.id).map(r => f(r.cuenta_gasto)).filter(Boolean))].join(' / ');
   return fs || (m.tipo === 'gasto_bancario' ? f(cuyPlan('CLASIF:GASTOS BANCARIOS').codigo) : ''); };
+// Saldo a favor con un proveedor: pago en dólares de facturas en dólares que supera lo aplicado (no puede ser diferencia de
+// cambio: misma moneda). Va a la cuenta ANTICIPO_PROV (Debe) en vez de Dif. de cambio. Hasta US$ 5 se sigue tratando como redondeo / dif. de cambio.
+const CUY_ANTICIPO_MIN = 5;
+function cuyMovAnticipo(m){
+  if (!(+m.importe < 0) || (cuyCta(m.cuenta) || {}).mon !== 'USD') return 0;
+  const cs = cuyCompDeMov(m.id); if (!cs.length || !cs.every(cuyEsUSD)) return 0;
+  const d = cuyMovDif(m); return d != null && !isNaN(d) && d < -CUY_ANTICIPO_MIN ? r2(-d) : 0;
+}
+// Saldos a favor por proveedor: sobrantes de pagos menos lo devuelto / usado (ingreso al banco con contrapartida = cuenta de anticipos)
+function cuySaldosFavor(){
+  const por = {}, cod = cuyPlan('ANTICIPO_PROV').codigo;
+  const clave = (m, cs) => (cs[0] && (cs[0].proveedor_cod || cs[0].proveedor)) || m.proveedor_cod || m.proveedor || '(sin proveedor)';
+  CUY.movs.forEach(m => { const a = cuyMovAnticipo(m); if (a > 0) { const k = clave(m, cuyCompDeMov(m.id)); por[k] = por[k] || { prov: k, usd: 0 }; por[k].usd += a; } });
+  CUY.movs.filter(m => +m.importe > 0 && cod && String(m.contrapartida || '').trim() === cod && (cuyCta(m.cuenta) || {}).mon === 'USD').forEach(m => {
+    const k = m.proveedor_cod || m.proveedor || '(sin proveedor)'; if (por[k]) por[k].usd -= +m.importe; });
+  return Object.values(por).map(x => Object.assign(x, { usd: r2(x.usd) })).filter(x => x.usd > 0.005);
+}
 function cuyMovDif(m){
   const apls = cuyAplDeMov(m.id); if (!apls.length) return null;
   let s = 0; for (const a of apls) { const v = cuyAplImporte(a); if (v == null) return NaN; s += v; }
@@ -3287,7 +3305,7 @@ const cuyMovSinAsiento = m => cuyMovEnFactura(m) || cuyEsCajaEspejo(m);
 function cuyTcCambio(m){ const e = CUY_ESP[m.id]; if (!e) return null; const u = cuyCta(m.cuenta).mon === 'USD' ? m : e, p = u === m ? e : m; return Math.abs(+p.importe) / Math.abs(+u.importe); }
 function cuyMovEstado(m){
   const d = cuyMovDif(m);
-  if (d != null) return (!isNaN(d) && Math.abs(d) <= 0.01) ? 'Conciliado' : 'Diferencia';
+  if (d != null) return (!isNaN(d) && Math.abs(d + cuyMovAnticipo(m)) <= 0.01) ? 'Conciliado' : 'Diferencia';
   if (m.tipo === 'saldo_inicial') return 'Saldo inicial';
   if (m.tipo === 'gasto_bancario') return 'Gasto bancario';
   if (cuyEsCambio(m)) return CUY_ESP[m.id] ? 'Con espejo' : 'Sin espejo';
@@ -3308,7 +3326,10 @@ const cuySortMovs = () => CUY.movs.sort((a,b) => String(a.fecha).localeCompare(S
 /* ---------- Pestañas de Contabilidad UY ---------- */
 const CUY_TABS = [['comp','Comprobantes'], ['banco','Conciliación bancos'], ['efectivo','Efectivo'], ['asientos','Asientos'], ['res','Resultados'], ['cot','Cotizaciones'], ['prov','Proveedores'], ['cli','Clientes'], ['plan','Plan de cuentas'], ['ayuda','Instructivo']];
 function cuyTabs(){
-  return '<div class="mtabs" style="margin:4px 0 14px">' + CUY_TABS.map(([id,l]) => '<button class="mtab' + (CUY.tab === id ? ' active' : '') + '" data-cuytab="' + id + '">' + l + '</button>').join('') + '</div>';
+  let sf = ''; try { const l = cuySaldosFavor();
+    if (l.length) sf = '<div class="meta-bar" style="margin:0 0 10px;border-left:3px solid var(--ambar,#c98a1b)"><b>Saldos a favor con proveedores</b> (cuenta ' + esc(cuyPlan('ANTICIPO_PROV').codigo || '') + ' Anticipo a Proveedores): '
+      + l.map(x => '<b>' + esc(x.prov) + '</b> ' + fmtMon(x.usd, 'USD')).join(' · ') + '. Se usan contra una factura nueva o se devuelven: ver el Instructivo.</div>'; } catch (e) { sf = ''; }
+  return '<div class="mtabs" style="margin:4px 0 14px">' + CUY_TABS.map(([id,l]) => '<button class="mtab' + (CUY.tab === id ? ' active' : '') + '" data-cuytab="' + id + '">' + l + '</button>').join('') + '</div>' + sf;
 }
 // Instructivo de Contabilidad UY (texto fijo; si cambia el circuito, actualizar acá)
 function cuyGuia(){
@@ -3352,7 +3373,7 @@ function cuyGuia(){
       + '<li><b>Corregir importes</b> (aviso amarillo): aparece si hay pagos de facturas en otra moneda que quedaron con el importe sin convertir a la moneda de la cuenta.</li>'
       + '<li><b>Exportar conciliación</b> baja el Excel de la cuenta.</li></ul>'
       + '<h4>Estado de cada movimiento</h4><table><tr><th>Estado</th><th>Qué quiere decir</th></tr>'
-      + '<tr><td>Conciliado</td><td>Tiene factura(s) vinculada(s) y la diferencia es cero.</td></tr>'
+      + '<tr><td>Conciliado</td><td>Tiene factura(s) vinculada(s) y la diferencia es cero. Si el pago es en US$ y supera a facturas en US$ (más de US$ 5), el sobrante se muestra como «saldo a favor» y el movimiento queda igual «Conciliado».</td></tr>'
       + '<tr><td>Diferencia <i>(a revisar)</i></td><td>Vinculado, pero el importe no coincide con las facturas.</td></tr>'
       + '<tr><td>Sin factura <i>(a revisar)</i></td><td>Egreso sin factura ni marca de gasto bancario: vincularlo o marcarlo.</td></tr>'
       + '<tr><td>Gasto bancario</td><td>Marcado como comisión / gasto del banco.</td></tr>'
@@ -3392,7 +3413,8 @@ function cuyGuia(){
       + '<li><b>Proveedores</b>: diccionario con código y RUT (ambos únicos; el RUT se guarda solo con dígitos). «Importar del Excel» o «Nuevo proveedor». Se <b>comparte con Compras</b>: un proveedor nuevo acá se crea solo en Compras (país Uruguay) y los que se cargan en Compras con país Uruguay aparecen acá; si se corrige el RUT de un lado, se corrige del otro. La base <b>no deja duplicados</b>: si el código o el RUT ya existen, el mensaje dice cuál es. Abajo se listan los comprobantes de proveedores que no están en el diccionario → «Agregar al diccionario».</li>'
       + '<li><b>Clientes</b>: igual; contrapartida por defecto 41000001.</li>'
       + '<li><b>Contrapartida de una factura</b>: dejala vacía (o 21100001) si se paga contra Proveedores: el pago lleva su propio asiento. Solo cargá otra cuenta si la factura ya acredita directamente el banco o la caja; en ese caso el pago figura «en la factura» y no lleva asiento propio.</li>'
-      + '<li><b>Plan de cuentas</b>: las cuentas que usa la app para armar los asientos (bancos, cajas, Proveedores, IVA, gastos bancarios, diferencia de cambio). La cuenta de gasto de cada factura se elige en Comprobantes.</li></ul>')
+      + '<li><b>Saldo a favor con un proveedor</b> (le pagaste más que sus facturas, en US$): el sobrante no es diferencia de cambio. En el asiento del pago va al <b>Debe</b> de <b>11600003 Anticipo a Proveedores</b> (cuenta «Anticipo a Proveedores» del Plan de cuentas) y se muestra en un aviso arriba de las solapas, por proveedor. Para usarlo contra una factura nueva, hacer en Tango el asiento Debe Proveedores / Haber 11600003. Si el proveedor lo devuelve, cargar el ingreso en el banco con <b>Contrapartida 11600003</b> y el mismo proveedor: el aviso lo descuenta.</li>'
+      + '<li><b>Plan de cuentas</b>: las cuentas que usa la app para armar los asientos (bancos, cajas, Proveedores, IVA, anticipo a proveedores, gastos bancarios, diferencia de cambio). La cuenta de gasto de cada factura se elige en Comprobantes.</li></ul>')
     + guiaSec('Quién puede hacer qué', 'Se define en el portal → Usuarios, sección «Contabilidad UY». Con «Editar» se carga y modifica; con «Ver» solo se consulta y se exporta.');
 }
 function cuyTabsEventos(){ $main.querySelectorAll('[data-cuytab]').forEach(b => b.addEventListener('click', () => { CUY.tab = b.dataset.cuytab; cuyRender(); })); }
@@ -3502,6 +3524,7 @@ function cuyRenderConc(g){
           + (es ? '<div class="muted">↔ ' + esc(es.cuenta) + ' ' + fmtMon(+es.importe, cuyCta(es.cuenta).mon) + ' · TC ' + fmtTC(cuyTcCambio(m)) + '</div>' : '')
           + (CUY_ESPC[m.id] ? '<div class="muted">↔ ' + esc(CUY_ESPC[m.id].cuenta) + ' ' + fmtMon(+CUY_ESPC[m.id].importe, cuyCta(CUY_ESPC[m.id].cuenta).mon) + (+m.importe < 0 && cuyCta(m.cuenta).g === 'banco' ? ' · retiro a caja' : cuyCta(m.cuenta).g === 'banco' ? ' · depósito de caja' : '') + '</div>' : '')
           + (cs.length ? '<div class="muted">' + cuyAplDeMov(m.id).map(a => { const c = CUY.lista.find(x => x.id === a.comprobante_id); return c ? esc(c.serie_numero || c.id) + ' ' + fmtMon(cuyAplImporte(a), mon) + (cuyCompConc(c) === 'Pago parcial' ? ' (parcial)' : '') : ''; }).join(', ') + '</div>' : '')
+          + (cuyMovAnticipo(m) > 0 ? '<div class="muted" title="El pago supera las facturas: el sobrante queda como saldo a favor con el proveedor (cuenta Anticipo a Proveedores)">saldo a favor ' + fmtMon(cuyMovAnticipo(m), mon) + '</div>' : '')
           + (e === 'Diferencia' ? '<div class="muted" style="color:#b0584f">' + (isNaN(d) ? 'factura sin TC' : 'dif. ' + fmtMon(d, mon)) + '</div>' : ''); } },
     { id:'as', t:'Asiento', v:m => m.tipo === 'saldo_inicial' ? 'No aplica' : cuyMovEnFactura(m) ? 'En la factura' : cuyEsCajaEspejo(m) ? 'En el del banco' : (String(m.asiento_num || '').trim() ? 'Registrado' : 'Pendiente'),
       td:m => { if (m.tipo === 'saldo_inicial') return '<span class="muted">—</span>';
@@ -4159,7 +4182,14 @@ function cuyAsientoMov(m){
   // Lo que no cierra es diferencia de cambio (distinta cotización entre factura y pago, o entre las dos patas del cambio)
   if (lineas.every(l => l.monto != null)) {
     const resto = r2(-lineas.reduce((a,l) => a + l.monto, 0));
-    if (Math.abs(resto) >= 0.01) lineas.push({ clave: resto > 0 ? 'DIF_CAMBIO_NEG' : 'DIF_CAMBIO_POS', monto: resto, leyenda: cuyLey(['Dif. de cambio', ley]), eerr: '' });
+    if (Math.abs(resto) >= 0.01) {
+      // Pago en US$ que supera sus facturas en US$: el sobrante es saldo a favor (Debe ANTICIPO_PROV), no diferencia de cambio.
+      // El sobrante está en US$: se pasa a la moneda del asiento; lo que quede (otras diferencias de TC) sigue siendo dif. de cambio.
+      const ant = comps.length ? cuyMovAnticipo(m) : 0, antM = ant > 0 ? (ma === mon ? ant : cuyConv(ant, 'USD', ma, m.fecha)) : null;
+      let rest = resto;
+      if (antM != null && resto > 0) { const l = { clave: 'ANTICIPO_PROV', monto: antM, leyenda: cuyLey(['Saldo a favor', ley]) }; if (CUY_UY && mon === 'USD') l.usd = ant; lineas.push(l); rest = r2(resto - antM); }
+      if (Math.abs(rest) >= 0.01) lineas.push({ clave: rest > 0 ? 'DIF_CAMBIO_NEG' : 'DIF_CAMBIO_POS', monto: rest, leyenda: cuyLey(['Dif. de cambio', ley]), eerr: '' });
+    }
   }
   return { id: m.id, fecha: m.fecha, mon: ma, cot: cuyCotDe(m.fecha, 'ars_usd'), tcUY: tcMan || cuyTcUY(m.fecha), falta, concepto: cuyLey([CUY_TIPOS_MOV[m.tipo], m.cuenta, m.concepto]), lineas };
 }
@@ -4970,7 +5000,7 @@ function cuyCotTcFacturas(){
 function cuyPlanClaves(){
   const k = new Map(), add = (clave, grupo, desc, uso, eerr) => { const x = k.get(clave) || { clave, grupo, desc, uso:0, eerr:!!eerr }; x.uso += uso || 0; k.set(clave, x); };
   add('MONEDA:ARS','Moneda','Pesos argentinos (código de moneda en Tango)'); add('MONEDA:USD','Moneda','Dólares (código de moneda en Tango)');
-  add('PROVEEDORES','Fijas','Proveedores (deuda por facturas / pagos)'); add('IVA_COMPRAS','Fijas','IVA compras (crédito fiscal)');
+  add('PROVEEDORES','Fijas','Proveedores (deuda por facturas / pagos)'); add('IVA_COMPRAS','Fijas','IVA compras (crédito fiscal)'); add('ANTICIPO_PROV','Fijas','Anticipo a proveedores (saldo a favor)');
   add('DIF_CAMBIO_POS','Fijas','Diferencia de cambio positiva (ganancia)', 0, true); add('DIF_CAMBIO_NEG','Fijas','Diferencia de cambio negativa (pérdida)', 0, true);
   add('CLASIF:GASTOS BANCARIOS','Gasto / contrapartida','Gastos bancarios (comisiones)', 0, true);
   CUY_CTAS.forEach(c => add('CUENTA:' + c.n, 'Banco / caja', c.n + ' (' + c.mon + ')', CUY.movs.filter(m => m.cuenta === c.n).length));
