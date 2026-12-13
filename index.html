@@ -3401,6 +3401,7 @@ function cuyGuia(){
       + '<li>Estado de resultados en <b>US$, $U o AR$</b>, con rango <b>Desde / Hasta</b>. Se calcula solo con lo cargado en la app: <b>los mismos asientos que van a Tango</b> (comprobantes, pagos, gastos bancarios, cobranzas) más los <b>cierres de mes guardados</b>.</li>'
       + '<li>En AR$ se usa la cotización de Tango cuando está cargada y, si no, el billete del día: arriba dice cuántos asientos usaron cada una. <b>Importar cotizaciones de Tango</b>: se sube la exportación de <b>Asientos contables</b> de Tango; guarda la cotización con la que quedó cada asiento y Resultados la usa en el AR$ de los comprobantes y movimientos que tienen ese N° de asiento.</li>'
       + '<li>Debajo: <b>Saldos de las cuentas patrimoniales</b> (bancos, cajas, Proveedores, etc.) y <b>Control: bancos y cajas</b>, que compara el saldo según los movimientos de cada cuenta; si hay filas con aviso, «Editar» abre el comprobante o movimiento para corregirlo.</li>'
+      + '<li><b>CMV</b>: entran los rubros de costo (B, D, F, H) y las cuentas de módulos <b>124000xx</b> (Módulo básico, revestimiento, aberturas, materiales…) cargadas con un rubro de costo, igual que el EERR de Tango; Módulo equipamiento (12400004) siempre. Si una factura de módulos no tiene rubro de costo, queda en las cuentas patrimoniales.</li>'
       + '<li><b>Proyección: hitos por facturar</b>: cargá cada hito con su <b>neto en US$</b> (el IVA se calcula con la tasa de la sección 4) y, si querés, un <b>costo estimado</b>. La tabla compara el resultado y el IVA <b>reales del período</b> contra el <b>proyectado</b> (saldo de IVA negativo = crédito a favor). Tildá o destildá «Sumar» para probar escenarios. Es solo una proyección: no se asienta en Tango ni toca los cierres, y los hitos quedan guardados <b>solo en este navegador</b>. Va en el Excel si hay hitos sumados.</li>'
       + '<li><b>Exportar Excel</b> baja el resultado.</li></ul>')
     + guiaSec('Cotizaciones', '<ul>'
@@ -4452,6 +4453,7 @@ function cuyResGrupo(cod, rubro){
   if (cod === cuyPlan('IVA_COMPRAS').codigo) return 'iva';
   if (cod[0] === '4') return 'ventas';
   if (cod === '12400004') return 'cmv';   // Módulo equipamiento: se trata como CMV (se ajusta con el asiento de CMV)
+  if (cod.slice(0,3) === '124' && CUY_RES_COSTO.test(rubro || '')) return 'cmv';   // resto de las cuentas de módulos (12400001 básico, etc.) con rubro de costo: CMV, igual que el EERR de Tango
   if (cod[0] === '5') return CUY_RES_COSTO.test(rubro || '') ? 'cmv' : 'estr';
   return 'pat';
 }
@@ -4574,7 +4576,7 @@ function cuyRenderRes(){
   $main.innerHTML = cuyTabs()
     + '<div class="meta-bar">Se calcula solo con lo cargado en la app: los <b>mismos asientos que van a Tango</b> (comprobantes, pagos, gastos bancarios, cobranzas) y los <b>cierres de mes guardados</b>. '
     + '<b>US$</b> = el asiento en DOL · <b>$U</b> = el asiento en pesos uruguayos (montos originales, el del contador UY) · <b>AR$</b> = US$ × la cotización con que quedó cada asiento en Tango (importada) o, si no está, el billete del día. '
-    + 'Gastos: <b>CMV</b> = rubros de costo (B, D, F, H) y Módulo equipamiento (12400004); el resto, <b>estructura</b>.</div>'
+    + 'Gastos: <b>CMV</b> = rubros de costo (B, D, F, H) y las cuentas de módulos 124000xx cargadas con rubro de costo (Módulo equipamiento siempre); el resto, <b>estructura</b>.</div>'
     + (avisos.length ? '<div class="card" style="border-color:#e2c48a"><div style="padding:10px 14px;font-size:12.5px">⚠ ' + avisos.join('⚠ ') + '</div></div>' : '')
     + '<div class="meta-bar">AR$: <b>' + c.conTango + '</b> asiento(s) con la cotización de Tango · <b>' + c.conBillete + '</b> con el billete del día. '
     + 'Para que AR$ dé igual que el mayor, subí la exportación de Tango con <b>"Importar cotizaciones de Tango"</b>: se cruza por el N° de asiento de cada comprobante / movimiento.'
