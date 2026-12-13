@@ -3401,6 +3401,7 @@ function cuyGuia(){
       + '<li>Estado de resultados en <b>US$, $U o AR$</b>, con rango <b>Desde / Hasta</b>. Se calcula solo con lo cargado en la app: <b>los mismos asientos que van a Tango</b> (comprobantes, pagos, gastos bancarios, cobranzas) más los <b>cierres de mes guardados</b>.</li>'
       + '<li>En AR$ se usa la cotización de Tango cuando está cargada y, si no, el billete del día: arriba dice cuántos asientos usaron cada una. <b>Importar cotizaciones de Tango</b>: se sube la exportación de <b>Asientos contables</b> de Tango; guarda la cotización con la que quedó cada asiento y Resultados la usa en el AR$ de los comprobantes y movimientos que tienen ese N° de asiento.</li>'
       + '<li>Debajo: <b>Saldos de las cuentas patrimoniales</b> (bancos, cajas, Proveedores, etc.) y <b>Control: bancos y cajas</b>, que compara el saldo según los movimientos de cada cuenta; si hay filas con aviso, «Editar» abre el comprobante o movimiento para corregirlo.</li>'
+      + '<li><b>Proyección: hitos por facturar</b>: cargá cada hito con su <b>neto en US$</b> (el IVA se calcula con la tasa de la sección 4) y, si querés, un <b>costo estimado</b>. La tabla compara el resultado y el IVA <b>reales del período</b> contra el <b>proyectado</b> (saldo de IVA negativo = crédito a favor). Tildá o destildá «Sumar» para probar escenarios. Es solo una proyección: no se asienta en Tango ni toca los cierres, y los hitos quedan guardados <b>solo en este navegador</b>. Va en el Excel si hay hitos sumados.</li>'
       + '<li><b>Exportar Excel</b> baja el resultado.</li></ul>')
     + guiaSec('Cotizaciones', '<ul>'
       + '<li>Una fila por día: <b>ARS por USD</b>, <b>UYU por USD (BCU / DGI)</b>, <b>ARS por UYU</b>, cuántas facturas y movimientos usan esa fecha y el estado.</li>'
@@ -4552,6 +4553,12 @@ function cuyRenderRes(){
   const venNet = par.incl ? { usd: r2(ven.usd - df.usd), uyu: r2(ven.uyu - df.uyu), ars: r2(ven.ars - df.ars) } : ven, dfNeg = { usd: -df.usd, uyu: -df.uyu, ars: -df.ars };
   const op = o => ({ usd: r2(o(venNet.usd, cmv.usd, est.usd, dif.usd)), uyu: r2(o(venNet.uyu, cmv.uyu, est.uyu, dif.uyu)), ars: r2(o(venNet.ars, cmv.ars, est.ars, dif.ars)) });
   const gas = op((v,c_,e) => c_ + e), rop = op((v,c_,e) => v - c_ - e), rnet = op((v,c_,e,d) => v - c_ - e + d);
+  // Proyección de hitos por facturar (solo US$). Se guarda en este navegador (localStorage): son datos del negocio, no van al repo ni a la base.
+  let hit = CUY.resHit; if (!hit) { hit = []; try { const j = JSON.parse(localStorage.getItem('adminfin:cuyhitos') || '[]'); if (Array.isArray(j)) hit = j; } catch(e) {} CUY.resHit = hit; }
+  const guardarH = () => { try { localStorage.setItem('adminfin:cuyhitos', JSON.stringify(hit)); } catch(e) {} };
+  const hAct = hit.filter(h => h.on !== false), pH = (+par.piva || 0) / 100, hIvaDe = h => r2((+h.neto || 0) * pH);
+  const hNeto = r2(hAct.reduce((a_, h) => a_ + (+h.neto || 0), 0)), hIva = r2(hAct.reduce((a_, h) => a_ + hIvaDe(h), 0)), hCos = r2(hAct.reduce((a_, h) => a_ + (+h.costo || 0), 0));
+  const pr = { ven: r2(venNet.usd + hNeto), gas: r2(gas.usd + hCos), rnet: r2(rnet.usd + hNeto - hCos), df: r2(df.usd + hIva), sal: r2(sal.usd + hIva) };
   const tdM = o => MON.map(([k, m]) => '<td class="num">' + fmtMon(o[k], m) + '</td>').join('');
   const filaCta = (f, s) => '<tr><td style="padding-left:22px">' + esc(f.cod) + ' · ' + esc(f.nombre) + '</td>' + tdM({ usd: s * f.usd, uyu: s * f.uyu, ars: s * f.ars }) + '</tr>';
   const filaTot = (t, o, cls) => '<tr class="' + (cls || '') + '"><td><b>' + t + '</b></td>' + MON.map(([k, m]) => '<td class="num"><b>' + fmtMon(o[k], m) + '</b></td>').join('') + '</tr>';
@@ -4593,6 +4600,17 @@ function cuyRenderRes(){
     + filaTot('IVA débito fiscal (proyectado)', df) + de('iva').map(f => filaCta(f, 1)).join('') + filaTot('IVA crédito fiscal', ivaCf)
     + filaTot('Saldo de IVA (DF − CF): positivo = a pagar', sal)
     + '</tbody></table></div></div>'
+    + '<div class="card">' + cardH('Proyección: hitos por facturar (US$)', 'Es una proyección: no está asentada en Tango ni cambia ningún cierre. Se suma al resultado y al IVA del período de arriba. Se guarda solo en este navegador.')
+    + '<div class="tbl-hscroll"><table class="grid"><thead><tr><th>Sumar</th><th>Hito</th><th>Neto US$ (sin IVA)</th><th>IVA ' + esc(par.piva) + ' % US$</th><th>Costo / gasto estimado US$</th><th></th></tr></thead><tbody>'
+    + (hit.length ? hit.map((h, i) => '<tr><td><input type="checkbox" data-hon="' + i + '"' + (h.on !== false ? ' checked' : '') + '></td><td><input class="tc-in" style="width:210px;text-align:left" data-hn="' + i + '" value="' + esc(h.n || '') + '"></td>'
+        + '<td><input class="tc-in" style="width:110px" type="number" step="0.01" data-hv="' + i + '" value="' + esc(h.neto == null ? '' : h.neto) + '"></td><td class="num">' + fmtMon(hIvaDe(h), 'USD') + '</td>'
+        + '<td><input class="tc-in" style="width:110px" type="number" step="0.01" data-hc="' + i + '" value="' + esc(h.costo == null ? '' : h.costo) + '"></td><td><button class="btn ghost sm" data-hdel="' + i + '">Quitar</button></td></tr>').join('') : '<tr><td colspan="6" class="muted">Todavía no cargaste hitos.</td></tr>')
+    + '</tbody></table></div><div class="tools"><button class="btn ghost" id="rs-hadd">+ Agregar hito</button></div>'
+    + (hAct.length ? '<div class="tbl-hscroll"><table class="grid"><thead><tr><th>US$</th><th>Real (período)</th><th>Hitos</th><th>Proyectado</th></tr></thead><tbody>'
+        + [['Ventas netas', venNet.usd, hNeto, pr.ven], ['Gastos (CMV + estructura)', gas.usd, hCos, pr.gas], ['Diferencia de cambio neta', dif.usd, 0, dif.usd], ['RESULTADO NETO', rnet.usd, r2(hNeto - hCos), pr.rnet], ['IVA débito fiscal', df.usd, hIva, pr.df], ['IVA crédito fiscal', ivaCf.usd, 0, ivaCf.usd], ['Saldo de IVA (DF − CF): positivo = a pagar, negativo = crédito a favor', sal.usd, hIva, pr.sal]]
+          .map(x => '<tr' + (x[0] === 'RESULTADO NETO' ? ' class="revisar"' : '') + '><td>' + (/^(RESULTADO|Saldo)/.test(x[0]) ? '<b>' + x[0] + '</b>' : x[0]) + '</td>' + [x[1], x[2], x[3]].map(v => '<td class="num">' + (/^(RESULTADO|Saldo)/.test(x[0]) ? '<b>' + fmtMon(v, 'USD') + '</b>' : fmtMon(v, 'USD')) + '</td>').join('') + '</tr>').join('')
+        + '</tbody></table></div>' : '')
+    + '<div style="padding:8px 14px;font-size:12px;color:var(--muted)">El IVA de cada hito = neto × la tasa de la sección 4. El costo estimado es opcional: si lo dejás vacío, el resultado proyectado es bruto de esos ingresos. No incluye costos de módulos que estén en el activo (124000xx) ni compras futuras.</div></div>'
     + '<div class="card">' + cardH('Saldos de las cuentas patrimoniales', 'Debe − Haber de lo registrado en el período (bancos, cajas, Proveedores y otras). Positivo = deudor.')
     + '<div class="tbl-hscroll"><table class="grid"><thead><tr><th>Cuenta</th><th>US$</th><th>$U</th><th>AR$</th></tr></thead><tbody>'
     + (pat.length ? pat.map(f => filaCta(f, 1)).join('') : '<tr><td colspan="4" class="muted">—</td></tr>') + '</tbody></table></div>'
@@ -4613,6 +4631,12 @@ function cuyRenderRes(){
   $('rs-hasta').addEventListener('change', e => { par.hasta = e.target.value; cuyRender(); });
   $('rs-piva').addEventListener('change', e => { par.piva = e.target.value === '' ? 0 : +e.target.value; guardar(); cuyRender(); });
   $('rs-incl').addEventListener('change', e => { par.incl = e.target.checked; guardar(); cuyRender(); });
+  $('rs-hadd').addEventListener('click', () => { hit.push({ n: 'Hito ' + (hit.length + 1), neto: null, costo: null, on: true }); guardarH(); cuyRender(); });
+  $main.querySelectorAll('[data-hon]').forEach(i => i.addEventListener('change', () => { hit[+i.dataset.hon].on = i.checked; guardarH(); cuyRender(); }));
+  $main.querySelectorAll('[data-hn]').forEach(i => i.addEventListener('change', () => { hit[+i.dataset.hn].n = i.value; guardarH(); }));
+  $main.querySelectorAll('[data-hv]').forEach(i => i.addEventListener('change', () => { hit[+i.dataset.hv].neto = i.value === '' ? null : +i.value; guardarH(); cuyRender(); }));
+  $main.querySelectorAll('[data-hc]').forEach(i => i.addEventListener('change', () => { hit[+i.dataset.hc].costo = i.value === '' ? null : +i.value; guardarH(); cuyRender(); }));
+  $main.querySelectorAll('[data-hdel]').forEach(b => b.addEventListener('click', () => { hit.splice(+b.dataset.hdel, 1); guardarH(); cuyRender(); }));
   $('rs-xls').addEventListener('click', () => {
     if (!window.XLSX) { toast('No cargó la librería de Excel'); return; }
     const aoa = [['Resultados Contabilidad UY · ' + (par.desde ? cuyMesTxt(par.desde) : 'inicio') + ' a ' + (par.hasta ? cuyMesTxt(par.hasta) : 'hoy')], [], ['Concepto', 'Cuenta', 'US$', '$U', 'AR$']];
@@ -4623,6 +4647,8 @@ function cuyRenderRes(){
     aoa.push(['2.2 Estructura']); de('estr').forEach(f => fc(f, 1)); fa('Subtotal estructura', est); fa('Total gastos', gas);
     aoa.push(['3. RESULTADO NETO']); fa('Resultado operativo (ventas netas − gastos)', rop); de('dif').forEach(f => fc(f, -1)); fa('Diferencia de cambio neta', dif); fa('RESULTADO NETO', rnet);
     aoa.push(['4. IVA']); fa('IVA débito fiscal proyectado (' + par.piva + ' %' + (par.incl ? ', incluido en lo cobrado' : ', sobre lo cobrado') + ')', df); fa('IVA crédito fiscal', ivaCf); fa('Saldo de IVA (DF − CF)', sal);
+    if (hAct.length) { aoa.push([], ['PROYECCIÓN (no asentada en Tango): hitos por facturar, solo US$']); hAct.forEach(h => aoa.push([h.n || 'Hito', '', +h.neto || 0, null, null]));
+      aoa.push(['Ventas netas proyectadas', '', pr.ven], ['Gastos proyectados', '', pr.gas], ['RESULTADO NETO proyectado', '', pr.rnet], ['IVA débito fiscal proyectado', '', pr.df], ['Saldo de IVA proyectado (DF − CF; negativo = a favor)', '', pr.sal]); }
     aoa.push([], ['CUENTAS PATRIMONIALES (Debe − Haber)']); pat.forEach(f => fc(f, 1));
     aoa.push([], ['US$ = asiento en DOL; $U = asiento en pesos uruguayos (montos originales); AR$ = US$ × billete del día. Incluye los cierres de mes guardados.']);
     const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = [{ wch: 52 }, { wch: 11 }, { wch: 16 }, { wch: 18 }, { wch: 20 }];
