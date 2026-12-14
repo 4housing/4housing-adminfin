@@ -3105,7 +3105,7 @@ const cuyDicEerr = cod => CUY.dic.eerr.find(c => c.cod === String(cod || '').tri
    uruguayos por USD. Para una fecha se usa la cotización de ese día o, si no hay, la última anterior.
    Contabilidad en Tango: todo en PES. Lo que está en USD × ars_usd (billete); lo que está en UYU,
    pasado a ARS por el dólar: UYU ÷ uyu_usd × ars_usd. Conciliación: siempre en la moneda del banco. */
-const CUY_COT_T = 'adminfin_cuy_cotizaciones', CUY_CIE_T = 'adminfin_cuy_cierres', CUY_AJ_T = 'adminfin_cuy_ajustes';
+const CUY_COT_T = 'adminfin_cuy_cotizaciones', CUY_CIE_T = 'adminfin_cuy_cierres', CUY_AJ_T = 'adminfin_cuy_ajustes', CUY_HIT_T = 'adminfin_cuy_hitos';
 async function cuyCargarCot(){
   try {
     const [cots, cies] = await Promise.all([selTodo(CUY_COT_T, '*', null), selTodo(CUY_CIE_T, '*', null)]);
@@ -3117,6 +3117,9 @@ async function cuyCargarCot(){
   // pero no se puede guardar.
   try { const aj = await selTodo(CUY_AJ_T, '*', null); CUY.ajustes = {}; aj.forEach(a => { CUY.ajustes[a.cuenta + '|' + a.mes] = a; }); CUY.ajErr = ''; }
   catch (e) { CUY.ajustes = {}; CUY.ajErr = e.message || String(e); }
+  // Hitos de la proyección (sql/2026-12_cuy_hitos_proyeccion.sql). Si falta el SQL, quedan guardados solo en el navegador.
+  try { CUY.hitos = (await selTodo(CUY_HIT_T, '*', null)).sort((a,b) => (a.orden - b.orden) || String(a.creado_en).localeCompare(String(b.creado_en))); CUY.hitErr = ''; }
+  catch (e) { CUY.hitos = null; CUY.hitErr = e.message || String(e); }
   // Índice ARS/USD automático: USD Oficial día a día del diccionario de Compras (compras_usd_diario_oficial,
   // el mismo que usa EERR). Lectura para adminfin: sql/2026-10_contabilidad_uy_usd_oficial.sql. Si no se puede leer, queda solo lo propio.
   try { CUY.ofic = (await selTodo('compras_usd_diario_oficial', 'fecha, compra, venta, fuente', 'fecha')).sort((a,b) => String(a.fecha).localeCompare(String(b.fecha))); CUY.oficErr = ''; }
@@ -3402,7 +3405,7 @@ function cuyGuia(){
       + '<li>En AR$ se usa la cotización de Tango cuando está cargada y, si no, el billete del día: arriba dice cuántos asientos usaron cada una. <b>Importar cotizaciones de Tango</b>: se sube la exportación de <b>Asientos contables</b> de Tango; guarda la cotización con la que quedó cada asiento y Resultados la usa en el AR$ de los comprobantes y movimientos que tienen ese N° de asiento.</li>'
       + '<li>Debajo: <b>Saldos de las cuentas patrimoniales</b> (bancos, cajas, Proveedores, etc.) y <b>Control: bancos y cajas</b>, que compara el saldo según los movimientos de cada cuenta; si hay filas con aviso, «Editar» abre el comprobante o movimiento para corregirlo.</li>'
       + '<li><b>CMV</b>: entran los rubros de costo (B, D, F, H) y las cuentas de módulos <b>124000xx</b> (Módulo básico, revestimiento, aberturas, materiales…) cargadas con un rubro de costo, igual que el EERR de Tango; Módulo equipamiento (12400004) siempre. Si una factura de módulos no tiene rubro de costo, queda en las cuentas patrimoniales.</li>'
-      + '<li><b>Proyección: hitos por facturar</b>: cargá cada hito con su <b>neto en US$</b> (el IVA se calcula con la tasa de la sección 4) y, si querés, un <b>costo estimado</b>. La tabla compara el resultado y el IVA <b>reales del período</b> contra el <b>proyectado</b> (saldo de IVA negativo = crédito a favor). Tildá o destildá «Sumar» para probar escenarios. Es solo una proyección: no se asienta en Tango ni toca los cierres, y los hitos quedan guardados <b>solo en este navegador</b>. Debajo suma el <b>IRAE estimado</b> (tasa editable, por defecto 25 %, <b>no verificada</b>; sobre el resultado contable y solo si hay ganancia), descuenta el <b>anticipo de IRAE a favor</b> (saldo de la cuenta 11520002) y da el IRAE a pagar estimado y el resultado después de IRAE. Va en el Excel si hay hitos sumados.</li>'
+      + '<li><b>Proyección: hitos por facturar</b>: cargá cada hito con su <b>neto en US$</b> (el IVA se calcula con la tasa de la sección 4) y, si querés, un <b>costo estimado</b>. La tabla compara el resultado y el IVA <b>reales del período</b> contra el <b>proyectado</b> (saldo de IVA negativo = crédito a favor). Tildá o destildá «Sumar» para probar escenarios. Es solo una proyección: no se asienta en Tango ni toca los cierres, y los hitos se guardan en la <b>base</b> (los ve y edita cualquier usuario con acceso; requiere el SQL <code>2026-12_cuy_hitos_proyeccion.sql</code>; si no se corrió, quedan solo en este navegador y aparece un aviso). Si te quedaron hitos guardados en el navegador, aparece «Importar … hito(s)» para pasarlos a la base. Debajo suma el <b>IRAE estimado</b> (tasa editable, por defecto 25 %, <b>no verificada</b>; sobre el resultado contable y solo si hay ganancia), descuenta el <b>anticipo de IRAE a favor</b> (saldo de la cuenta 11520002) y da el IRAE a pagar estimado y el resultado después de IRAE. Va en el Excel si hay hitos sumados.</li>'
       + '<li><b>Exportar Excel</b> baja el resultado.</li></ul>')
     + guiaSec('Cotizaciones', '<ul>'
       + '<li>Una fila por día: <b>ARS por USD</b>, <b>UYU por USD (BCU / DGI)</b>, <b>ARS por UYU</b>, cuántas facturas y movimientos usan esa fecha y el estado.</li>'
@@ -4556,8 +4559,11 @@ function cuyRenderRes(){
   const op = o => ({ usd: r2(o(venNet.usd, cmv.usd, est.usd, dif.usd)), uyu: r2(o(venNet.uyu, cmv.uyu, est.uyu, dif.uyu)), ars: r2(o(venNet.ars, cmv.ars, est.ars, dif.ars)) });
   const gas = op((v,c_,e) => c_ + e), rop = op((v,c_,e) => v - c_ - e), rnet = op((v,c_,e,d) => v - c_ - e + d);
   // Proyección de hitos por facturar (solo US$). Se guarda en este navegador (localStorage): son datos del negocio, no van al repo ni a la base.
-  let hit = CUY.resHit; if (!hit) { hit = []; try { const j = JSON.parse(localStorage.getItem('adminfin:cuyhitos') || '[]'); if (Array.isArray(j)) hit = j; } catch(e) {} CUY.resHit = hit; }
-  const guardarH = () => { try { localStorage.setItem('adminfin:cuyhitos', JSON.stringify(hit)); } catch(e) {} };
+  const hitDb = !CUY.hitErr && Array.isArray(CUY.hitos), hitLocal = () => { let j = []; try { j = JSON.parse(localStorage.getItem('adminfin:cuyhitos') || '[]'); } catch(e) {} return Array.isArray(j) ? j : []; };
+  let hit; if (hitDb) hit = CUY.hitos.map(r => ({ id: r.id, n: r.nombre || '', neto: r.neto_usd, costo: r.costo_usd, on: r.sumar !== false }));
+  else { hit = CUY.resHit; if (!hit) { hit = hitLocal(); CUY.resHit = hit; } }
+  const guardarH = () => { if (!hitDb) { try { localStorage.setItem('adminfin:cuyhitos', JSON.stringify(hit)); } catch(e) {} } };
+  const hitImp = hitDb && !hit.length ? hitLocal().filter(h => h && (h.neto != null || h.n)) : [];   // hitos que quedaron en este navegador: se ofrecen para importar
   const hAct = hit.filter(h => h.on !== false), pH = (+par.piva || 0) / 100, hIvaDe = h => r2((+h.neto || 0) * pH);
   const hNeto = r2(hAct.reduce((a_, h) => a_ + (+h.neto || 0), 0)), hIva = r2(hAct.reduce((a_, h) => a_ + hIvaDe(h), 0)), hCos = r2(hAct.reduce((a_, h) => a_ + (+h.costo || 0), 0));
   // IRAE estimado (supuesto: tasa editable, sobre el resultado contable; no verificado con el contador) y anticipo a favor = saldo de 11520002
@@ -4605,12 +4611,12 @@ function cuyRenderRes(){
     + filaTot('IVA débito fiscal (proyectado)', df) + de('iva').map(f => filaCta(f, 1)).join('') + filaTot('IVA crédito fiscal', ivaCf)
     + filaTot('Saldo de IVA (DF − CF): positivo = a pagar', sal)
     + '</tbody></table></div></div>'
-    + '<div class="card">' + cardH('Proyección: hitos por facturar (US$)', 'Es una proyección: no está asentada en Tango ni cambia ningún cierre. Se suma al resultado y al IVA del período de arriba. Se guarda solo en este navegador.')
+    + '<div class="card">' + cardH('Proyección: hitos por facturar (US$)', 'Es una proyección: no está asentada en Tango ni cambia ningún cierre. Se suma al resultado y al IVA del período de arriba. ' + (hitDb ? 'Los hitos se guardan en la base: los ve cualquier usuario con acceso.' : 'Falta correr el SQL de hitos (sql/2026-12_cuy_hitos_proyeccion.sql): por ahora se guardan solo en este navegador.'))
     + '<div class="tbl-hscroll"><table class="grid"><thead><tr><th>Sumar</th><th>Hito</th><th>Neto US$ (sin IVA)</th><th>IVA ' + esc(par.piva) + ' % US$</th><th>Costo / gasto estimado US$</th><th></th></tr></thead><tbody>'
     + (hit.length ? hit.map((h, i) => '<tr><td><input type="checkbox" data-hon="' + i + '"' + (h.on !== false ? ' checked' : '') + '></td><td><input class="tc-in" style="width:210px;text-align:left" data-hn="' + i + '" value="' + esc(h.n || '') + '"></td>'
         + '<td><input class="tc-in" style="width:110px" type="number" step="0.01" data-hv="' + i + '" value="' + esc(h.neto == null ? '' : h.neto) + '"></td><td class="num">' + fmtMon(hIvaDe(h), 'USD') + '</td>'
         + '<td><input class="tc-in" style="width:110px" type="number" step="0.01" data-hc="' + i + '" value="' + esc(h.costo == null ? '' : h.costo) + '"></td><td><button class="btn ghost sm" data-hdel="' + i + '">Quitar</button></td></tr>').join('') : '<tr><td colspan="6" class="muted">Todavía no cargaste hitos.</td></tr>')
-    + '</tbody></table></div><div class="tools"><button class="btn ghost" id="rs-hadd">+ Agregar hito</button></div>'
+    + '</tbody></table></div><div class="tools"><button class="btn ghost" id="rs-hadd">+ Agregar hito</button>' + (hitImp.length ? '<button class="btn ghost" id="rs-himp">Importar ' + hitImp.length + ' hito(s) guardados en este navegador</button>' : '') + '</div>'
     + (hAct.length ? '<div class="tbl-hscroll"><table class="grid"><thead><tr><th>US$</th><th>Real (período)</th><th>Hitos</th><th>Proyectado</th></tr></thead><tbody>'
         + [['Ventas netas', venNet.usd, hNeto, pr.ven], ['Gastos (CMV + estructura)', gas.usd, hCos, pr.gas], ['Diferencia de cambio neta', dif.usd, 0, dif.usd], ['RESULTADO NETO', rnet.usd, r2(hNeto - hCos), pr.rnet], ['IVA débito fiscal', df.usd, hIva, pr.df], ['IVA crédito fiscal', ivaCf.usd, 0, ivaCf.usd], ['Saldo de IVA (DF − CF): positivo = a pagar, negativo = crédito a favor', sal.usd, hIva, pr.sal],
             ['IRAE estimado (' + r2(tasaI * 100) + ' % si hay ganancia)', irR, r2(irP - irR), irP], ['− Anticipo de IRAE a favor (11520002)', -antI, 0, -antI],
@@ -4640,12 +4646,28 @@ function cuyRenderRes(){
   $('rs-piva').addEventListener('change', e => { par.piva = e.target.value === '' ? 0 : +e.target.value; guardar(); cuyRender(); });
   $('rs-incl').addEventListener('change', e => { par.incl = e.target.checked; guardar(); cuyRender(); });
   $('rs-irae').addEventListener('change', e => { par.irae = e.target.value === '' ? 25 : +e.target.value; guardar(); cuyRender(); });
-  $('rs-hadd').addEventListener('click', () => { hit.push({ n: 'Hito ' + (hit.length + 1), neto: null, costo: null, on: true }); guardarH(); cuyRender(); });
-  $main.querySelectorAll('[data-hon]').forEach(i => i.addEventListener('change', () => { hit[+i.dataset.hon].on = i.checked; guardarH(); cuyRender(); }));
-  $main.querySelectorAll('[data-hn]').forEach(i => i.addEventListener('change', () => { hit[+i.dataset.hn].n = i.value; guardarH(); }));
-  $main.querySelectorAll('[data-hv]').forEach(i => i.addEventListener('change', () => { hit[+i.dataset.hv].neto = i.value === '' ? null : +i.value; guardarH(); cuyRender(); }));
-  $main.querySelectorAll('[data-hc]').forEach(i => i.addEventListener('change', () => { hit[+i.dataset.hc].costo = i.value === '' ? null : +i.value; guardarH(); cuyRender(); }));
-  $main.querySelectorAll('[data-hdel]').forEach(b => b.addEventListener('click', () => { hit.splice(+b.dataset.hdel, 1); guardarH(); cuyRender(); }));
+  const cambiarH = async (i, k, v, campo) => {
+    if (hitDb) { const { data, error } = await sb.from(CUY_HIT_T).update({ [campo]: v }).eq('id', hit[i].id).select();
+      if (error || !data || !data.length) toast('No se pudo guardar el hito: ' + (error ? error.message : 'sin permiso de edición')); else { const x = CUY.hitos.findIndex(r => r.id === hit[i].id); if (x >= 0) CUY.hitos[x] = data[0]; } }
+    else { hit[i][k] = v; guardarH(); }
+    cuyRender(); };
+  $('rs-hadd').addEventListener('click', async () => {
+    if (hitDb) { const { data, error } = await sb.from(CUY_HIT_T).insert({ nombre: 'Hito ' + (hit.length + 1), orden: hit.length + 1, sumar: true }).select();
+      if (error || !data || !data.length) { toast('No se pudo agregar el hito: ' + (error ? error.message : 'sin permiso de edición')); return; } CUY.hitos.push(data[0]); }
+    else { hit.push({ n: 'Hito ' + (hit.length + 1), neto: null, costo: null, on: true }); guardarH(); }
+    cuyRender(); });
+  if ($('rs-himp')) $('rs-himp').addEventListener('click', async () => {
+    const { data, error } = await sb.from(CUY_HIT_T).insert(hitImp.map((h, k) => ({ nombre: h.n || 'Hito ' + (k + 1), orden: k + 1, neto_usd: h.neto == null ? null : +h.neto, costo_usd: h.costo == null ? null : +h.costo, sumar: h.on !== false }))).select();
+    if (error || !data || !data.length) { toast('No se pudieron importar: ' + (error ? error.message : 'sin permiso de edición')); return; }
+    CUY.hitos = data.sort((a,b) => a.orden - b.orden); try { localStorage.removeItem('adminfin:cuyhitos'); } catch(e) {} toast(data.length + ' hito(s) importados a la base'); cuyRender(); });
+  $main.querySelectorAll('[data-hon]').forEach(el => el.addEventListener('change', () => cambiarH(+el.dataset.hon, 'on', el.checked, 'sumar')));
+  $main.querySelectorAll('[data-hn]').forEach(el => el.addEventListener('change', () => cambiarH(+el.dataset.hn, 'n', el.value, 'nombre')));
+  $main.querySelectorAll('[data-hv]').forEach(el => el.addEventListener('change', () => cambiarH(+el.dataset.hv, 'neto', el.value === '' ? null : +el.value, 'neto_usd')));
+  $main.querySelectorAll('[data-hc]').forEach(el => el.addEventListener('change', () => cambiarH(+el.dataset.hc, 'costo', el.value === '' ? null : +el.value, 'costo_usd')));
+  $main.querySelectorAll('[data-hdel]').forEach(b => b.addEventListener('click', async () => { const k = +b.dataset.hdel;
+    if (hitDb) { const { error } = await sb.from(CUY_HIT_T).delete().eq('id', hit[k].id); if (error) { toast('No se pudo quitar el hito: ' + error.message); return; } CUY.hitos = CUY.hitos.filter(r => r.id !== hit[k].id); }
+    else { hit.splice(k, 1); guardarH(); }
+    cuyRender(); }));
   $('rs-xls').addEventListener('click', () => {
     if (!window.XLSX) { toast('No cargó la librería de Excel'); return; }
     const aoa = [['Resultados Contabilidad UY · ' + (par.desde ? cuyMesTxt(par.desde) : 'inicio') + ' a ' + (par.hasta ? cuyMesTxt(par.hasta) : 'hoy')], [], ['Concepto', 'Cuenta', 'US$', '$U', 'AR$']];
