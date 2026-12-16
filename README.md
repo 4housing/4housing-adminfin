@@ -24,6 +24,13 @@ Solapas:
   cuenta se propone por moneda, los cambios de moneda se detectan por fecha + referencia en las dos cuentas, y lo ya cargado no se duplica).
   «Importar Excel» en Comprobantes usa las mismas columnas que «Exportar Excel» (vista previa, omite las ya cargadas por proveedor + serie / N°).
   Comprobantes: las observaciones son comentarios; solo se pone amarilla la fila con TC pendiente o con el tilde «Requiere acción» (`_a_revisar`).
+- **Cobranzas** (dic 2026, se mudó desde el CRM Comercial): ventas ganadas (Rental y Ventas). Comercial solo da el input:
+  la cobranza se crea sola al ganar una OE, y en Ventas viene con el **plan de cobro** obligatorio (`cobro_plan`: anticipo,
+  certificaciones, hitos, saldo, con fecha estimada, condición, TC, garantía y entidad facturante). Acá se cargan factura (N° y
+  fecha, para el ageing), pagos, adicionales y gestiones, y se marca cada cobro del plan como facturado / cobrado
+  (RPC `cobro_plan_marcar`); monto, moneda y plan no se editan. Pestañas: Cobranzas (estado de cuenta por moneda, ageing,
+  objetivo del mes) · Proyección de cobros (por mes, entrada de ventas al flujo de fondos) · Instructivo.
+  SQL: `sql/2026-12_cobranzas_desde_comercial.sql` (después del `sql/2026-12-16-plan-de-cobro.sql` del repo 4housing-comercial).
 - **Tareas** (menú lateral): quién asigna a quién, fecha, vencimiento, estado (pendiente / en curso / hecha), adjuntos y
   comentarios. Quien tiene tildado «Tareas · ver todas» ve todas; el resto, las que le asignaron o creó.
   SQL: `sql/2026-10_tareas.sql` (tablas, bucket privado `adminfin-tareas` y permisos) y después
@@ -45,7 +52,7 @@ Solapas:
   lista con vto de pago obligatorio (Pagado + fecha) y la tarea «Registrado»; bancos y tarjetas en 2 tareas (Cargar FAC
   de gastos / Conciliar); ▲▼ para ordenar la plantilla. `sql/2026-10_tareas_reiniciar_prueba.sql` borra el mes de prueba.
 - **Permisos por sección** (desde la pantalla Usuarios del portal, `SECCIONES.adminfin` en `portal/admin.html`):
-  `solicitudes`, `cuy`, `tareas`, `tareas_todas` (supervisión). La app oculta lo que no se ve y bloquea lo que no se
+  `solicitudes`, `cuy`, `cobranzas`, `tareas`, `tareas_todas` (supervisión). La app oculta lo que no se ve y bloquea lo que no se
   edita; en Tareas además lo controla la base (`adminfin_puede_ver` / `adminfin_puede_editar`).
 Diseño: mismo sistema visual que `4housing-compras` y `4housing-eerr` (paleta oliva,
 Archivo/Quicksand, sidebar oscuro, cards, tablas `.grid`, badges y modales).

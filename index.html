@@ -244,6 +244,7 @@ table.grid td.acc{overflow:visible!important;}   /* con ancho fijo, los botones 
       <div class="nav-group-lbl">Finanzas</div>
       <button class="navbtn active" type="button" data-vista="sol"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 2.5h9l3 3v16h-12z"/><path d="M9 8h6M9 12h6M9 16h4"/></svg><span>Compras ↔ Finanzas</span></button>
       <button class="navbtn" type="button" data-vista="cuy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4.5h11a3 3 0 0 1 3 3v13H7a3 3 0 0 1-3-3z"/><path d="M4 17.5a3 3 0 0 1 3-3h11"/><path d="M8 8.5h6M8 11.5h4"/></svg><span>Contabilidad UY</span></button>
+      <button class="navbtn" type="button" data-vista="cob"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M7 9.5v5M17 9.5v5"/></svg><span>Cobranzas</span></button>
       <button class="navbtn" type="button" data-vista="tar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M3.5 6l1.5 1.5L7.5 5M3.5 12l1.5 1.5L7.5 11M3.5 18l1.5 1.5L7.5 17"/></svg><span>Tareas asignadas</span></button>
     </nav>
     <div class="sp"></div>
@@ -330,8 +331,8 @@ function vistaSinSector(perfil){
 // Permisos por sección (pantalla Usuarios del portal → perfiles_sector.permisos, SECCIONES.adminfin de portal/admin.html).
 // Mismo criterio que el portal y que public.adminfin_puede_ver / _editar: dirección = todo; sin listas guardadas = ve
 // todo salvo "tareas_todas" y edita según el cargo (Solo visión no edita, "editor" solo lo tildado).
-const ADMINFIN_SECCIONES = ['solicitudes', 'cuy', 'tareas', 'tareas_todas'];
-const VISTA_SECCION = { sol:'solicitudes', cuy:'cuy', tar:'tareas' };
+const ADMINFIN_SECCIONES = ['solicitudes', 'cuy', 'cobranzas', 'tareas', 'tareas_todas'];
+const VISTA_SECCION = { sol:'solicitudes', cuy:'cuy', cob:'cobranzas', tar:'tareas' };
 const PERM = { ver:new Set(), editar:new Set() };
 function permisosAdminfin(perfil, fila){
   if (perfil.es_direccion) { ADMINFIN_SECCIONES.forEach(x => { PERM.ver.add(x); PERM.editar.add(x); }); return; }
@@ -349,9 +350,9 @@ function vistaApp(perfil, cargo, fila){
   SP.uid = perfil.id; SP.yo = perfil.email || '';
   // solo las solapas habilitadas en el portal
   document.querySelectorAll('#nav .navbtn').forEach(b => { b.hidden = !puedeVerVista(b.dataset.vista); });
-  const pedida = location.hash === '#contabilidad-uy' ? 'cuy' : location.hash === '#tareas' || location.hash === '#impuestos' ? 'tar' : 'sol';
+  const pedida = location.hash === '#contabilidad-uy' ? 'cuy' : location.hash === '#cobranzas' ? 'cob' : location.hash === '#tareas' || location.hash === '#impuestos' ? 'tar' : 'sol';
   if (location.hash === '#impuestos') { TAR.modo = 'lista'; TAR.cat = 'imp'; }   // enlace viejo a la solapa Impuestos
-  const v = puedeVerVista(pedida) ? pedida : ['sol', 'cuy', 'tar'].find(puedeVerVista);
+  const v = puedeVerVista(pedida) ? pedida : ['sol', 'cuy', 'cob', 'tar'].find(puedeVerVista);
   if (!v) { pantallaAcceso('Tu usuario (<b>' + esc(perfil.nombre || perfil.email) + '</b>) tiene acceso a Administración y Finanzas pero ninguna sección habilitada.<br><span style="font-size:12px;color:var(--muted)">Pedile a dirección que te tilde las secciones en la pantalla de Usuarios del portal.</span>', 'Cerrar sesión', salir); return; }
   irVista(v);
   if (PERM.ver.has('solicitudes')) spCargar();
@@ -361,17 +362,19 @@ function vistaApp(perfil, cargo, fila){
 let VISTA = 'sol';
 const VISTAS = {
   sol: { titulo:'Compras ↔ Finanzas', sub:'Pedidos de pago, facturas sin OC e informes de Tango, compartidos con la app de Compras', hash:'' },
+  cob: { titulo:'Cobranzas', sub:'Ventas ganadas por Comercial: factura, plan de cobro, pagos, gestiones y proyección de cobros', hash:'#cobranzas' },
   cuy: { titulo:'Contabilidad UY', sub:'Facturas (CFE) recibidas por Avance Oriental SAS · RUT 220754030013 · montos en pesos uruguayos', hash:'#contabilidad-uy' },
   tar: { titulo:'Tareas asignadas', sub:'Tareas fijas (todos los meses) y puntuales: quién asigna a quién, vencimientos, adjuntos y comentarios', hash:'#tareas' },
 };
 function irVista(v){
-  VISTA = VISTAS[v] && puedeVerVista(v) ? v : (['sol', 'cuy', 'tar'].find(puedeVerVista) || 'sol');
+  VISTA = VISTAS[v] && puedeVerVista(v) ? v : (['sol', 'cuy', 'cob', 'tar'].find(puedeVerVista) || 'sol');
   SP.editar = PERM.editar.has(VISTA_SECCION[VISTA]);   // editar según el tilde de la sección en el portal
   document.querySelectorAll('#nav .navbtn').forEach(b => b.classList.toggle('active', b.dataset.vista === VISTA));
   document.getElementById('pageTitle').textContent = VISTAS[VISTA].titulo;
   document.getElementById('pageSub').textContent = VISTAS[VISTA].sub;
   try { history.replaceState(null, '', location.pathname + location.search + VISTAS[VISTA].hash); } catch(e) {}
   if (VISTA === 'tar') { if (!TAR.cargado) { document.getElementById('topActions').innerHTML = ''; $main.innerHTML = '<div class="empty">Cargando…</div>'; tarCargar(); } else tarRender(); return; }
+  if (VISTA === 'cob') { if (!COB.cargado) { document.getElementById('topActions').innerHTML = ''; $main.innerHTML = '<div class="empty">Cargando…</div>'; cobCargar(); } else cobRender(); return; }
   if (VISTA === 'cuy' && !CUY.cargado) { document.getElementById('topActions').innerHTML = ''; $main.innerHTML = '<div class="empty">Cargando…</div>'; cuyCargar(); return; }
   spRender();
 }
@@ -1605,6 +1608,319 @@ async function selTodo(tabla, cols, orden){
   return out;
 }
 
+/* ==========================================================================
+   Cobranzas (dic 2026): se mudó desde el CRM Comercial. Comercial solo da el input:
+   crea la cobranza al ganar una OE y carga el PLAN DE COBRO (cobro_plan: anticipo,
+   certificaciones, hitos, saldo, con fechas, condición y entidad facturante). Acá
+   Facturación y Cobranzas cargan factura, pagos, adicionales y gestiones, y marcan
+   el avance de cada cobro del plan (RPC cobro_plan_marcar). Lo cargado por Comercial
+   (montos, fechas y condiciones del plan) no se edita desde acá.
+   Tablas: cobranzas, pagos, adicionales, gestiones_cobranza, cobro_plan, cobro_entidades.
+   Permisos: sección 'cobranzas' (sql/2026-12_cobranzas_desde_comercial.sql).
+   ========================================================================== */
+const COB = { cargado:false, err:'', planOk:true, tab:'lista', lista:[], pagos:[], adic:[], gest:[], plan:[], ent:[],
+  q:'', fEstado:'', fMoneda:'', fUnidad:'', fTramo:'', fVenc:'' };
+const COB_TABS = [['lista','Cobranzas'], ['proy','Proyección de cobros'], ['ayuda','Instructivo']];
+const COB_EST_LBL = { pendiente:'Pendiente', parcial:'Parcial', cobrado:'Cobrado' };
+const COB_EST_BADGE = { pendiente:'b-ambar', parcial:'b-azul', cobrado:'b-verde' };
+const COB_UN_LBL = { rental:'Rental', ventas:'Ventas', ambas:'Ambas' };
+const COB_GST = { reclamo:'Reclamo', factura_enviada:'Factura enviada', mail_proveedores:'Mail a pago a proveedores', promesa_pago:'Promesa de pago', nota:'Nota', otro:'Otro' };
+const COB_PLAN_EST = { pendiente:'Pendiente', facturado:'Facturado', cobrado:'Cobrado', anulado:'Anulado' };
+const COB_PLAN_BADGE = { pendiente:'b-ambar', facturado:'b-azul', cobrado:'b-verde', anulado:'b-gris' };
+const COB_TIPO = { anticipo:'Anticipo', certificacion:'Certificación', hito:'Hito', saldo:'Saldo' };
+const COB_TRAMOS = [ {key:'aldia',lbl:'Al día',min:-99999,max:0}, {key:'t1_30',lbl:'1-30',min:1,max:30}, {key:'t31_60',lbl:'31-60',min:31,max:60},
+  {key:'t61_90',lbl:'61-90',min:61,max:90}, {key:'t90mas',lbl:'+90',min:91,max:99999} ];
+
+const cobMon = c => { const m = String(c && c.moneda || '').trim().toUpperCase(); return (m === 'ARS' || m === '$' || m === 'PESOS' || m === 'AR$') ? 'ARS' : 'USD'; };
+const cobUn = c => c.unidad_negocio === 'ventas' ? 'ventas' : (c.unidad_negocio === 'ambas' ? 'ambas' : 'rental');
+const cobM = (v, mon) => fmtMonto(v, mon);
+const cobAdic = id => COB.adic.filter(a => a.cobranza_id === id).reduce((s, a) => s + (+a.monto || 0), 0);
+const cobTotal = c => (+c.monto_total || 0) + cobAdic(c.id);
+const cobPagado = id => COB.pagos.filter(p => p.cobranza_id === id).reduce((s, p) => s + (+p.monto || 0), 0);
+const cobSaldo = c => Math.max(0, cobTotal(c) - cobPagado(c.id));
+const cobEstado = c => { const p = cobPagado(c.id), t = cobTotal(c); return p <= 0 ? 'pendiente' : (p < t ? 'parcial' : 'cobrado'); };
+function cobDias(c){ if (!c.factura_fecha) return null; const e = new Date(c.factura_fecha + 'T00:00:00').getTime(); if (isNaN(e)) return null; const h = new Date(); h.setHours(0,0,0,0); return Math.floor((h.getTime() - e) / 86400000); }
+const cobTramo = c => { const d = cobDias(c); return d == null ? null : (COB_TRAMOS.find(t => d >= t.min && d <= t.max) || null); };
+const cobVenc = c => { if (cobSaldo(c) <= 0) return null; const d = cobDias(c); return (d != null && d > 0) ? 'vencido' : 'porvencer'; };
+const cobPlanDe = id => COB.plan.filter(r => r.cobranza_id === id).sort((a, b) => a.orden - b.orden);
+const cobEntNom = id => { const e = COB.ent.find(x => x.id === id); return e ? e.nombre : (id || '—'); };
+function cobFP(c){   // forma de pago vieja (jsonb o texto) para las cobranzas sin plan
+  const v = c.forma_pago;
+  if (Array.isArray(v)) return v.map(l => ({ concepto:l.concepto || '', monto:l.monto != null ? +l.monto : null }));
+  if (typeof v === 'string' && v.trim()) return [{ concepto:v.trim(), monto:null }];
+  return [];
+}
+
+async function cobCargar(){
+  try {
+    const [lista, pagos, adic, gest] = await Promise.all([
+      selTodo('cobranzas', '*', 'created_at'), selTodo('pagos', '*', 'fecha'),
+      selTodo('adicionales', '*', 'created_at'), selTodo('gestiones_cobranza', '*', 'fecha') ]);
+    let plan = [], ent = [];
+    try { plan = await selTodo('cobro_plan', '*', 'orden'); const r = await sb.from('cobro_entidades').select('*'); if (r.error) throw r.error; ent = r.data || []; COB.planOk = true; }
+    catch (e) { COB.planOk = false; }
+    Object.assign(COB, { lista, pagos, adic, gest, plan, ent, cargado:true, err:'' });
+  } catch (e) { COB.err = e.message || String(e); COB.cargado = true; }
+  if (VISTA === 'cob') cobRender();
+}
+async function cobRecargar(abrirId){ await cobCargar(); if (abrirId) cobAbrir(abrirId); }
+
+function cobTabs(){
+  return '<div class="mtabs" style="margin:4px 0 14px">' + COB_TABS.map(([id, l]) => '<button class="mtab' + (COB.tab === id ? ' active' : '') + '" data-cobtab="' + id + '">' + l + '</button>').join('') + '</div>';
+}
+function cobTabsEventos(){ $main.querySelectorAll('[data-cobtab]').forEach(b => b.addEventListener('click', () => { COB.tab = b.dataset.cobtab; cobRender(); })); }
+
+function cobRender(){
+  document.getElementById('topActions').innerHTML = '';
+  if (COB.err) { $main.innerHTML = '<div class="card"><div class="empty">No pude leer las cobranzas: ' + esc(COB.err) + '<br><span class="muted">¿Falta correr sql/2026-12_cobranzas_desde_comercial.sql o tildar la sección «Cobranzas» en Usuarios?</span></div></div>'; return; }
+  if (COB.tab === 'ayuda') { $main.innerHTML = cobTabs() + cobGuia(); cobTabsEventos(); return; }
+  if (COB.tab === 'proy') { $main.innerHTML = cobTabs() + cobProyHtml(); cobTabsEventos(); return; }
+  cobRenderLista();
+}
+
+function cobRenderLista(){
+  const enUn = c => !COB.fUnidad || cobUn(c) === COB.fUnidad || cobUn(c) === 'ambas';
+  let list = COB.lista.slice();
+  if (COB.q) { const q = fold(COB.q); list = list.filter(c => fold([c.ref, c.razon_social, c.cuit, c.factura_nro].join(' ')).includes(q)); }
+  if (COB.fEstado) list = list.filter(c => cobEstado(c) === COB.fEstado);
+  if (COB.fMoneda) list = list.filter(c => cobMon(c) === COB.fMoneda);
+  if (COB.fUnidad) list = list.filter(enUn);
+  if (COB.fVenc) list = list.filter(c => cobVenc(c) === COB.fVenc);
+  if (COB.fTramo) list = list.filter(c => { const t = cobTramo(c); return t && t.key === COB.fTramo && cobSaldo(c) > 0; });
+  list.sort((a, b) => { const da = cobDias(a), db = cobDias(b); if (da == null && db == null) return String(b.created_at).localeCompare(String(a.created_at)); if (da == null) return 1; if (db == null) return -1; return db - da; });
+
+  // Estado de cuenta por moneda (respeta el filtro de unidad)
+  const ini = new Date(); ini.setDate(1); ini.setHours(0,0,0,0); const fin = new Date(ini); fin.setMonth(fin.getMonth() + 1);
+  const cta = {}; ['USD','ARS'].forEach(m => cta[m] = { pend:0, venc:0, porv:0, base:0, cobMes:0, n:0 });
+  COB.lista.filter(enUn).forEach(c => {
+    const m = cobMon(c), s = cobSaldo(c); cta[m].n++; cta[m].pend += s;
+    if (s > 0) { const d = cobDias(c); if (d != null && d > 0) cta[m].venc += s; else cta[m].porv += s; }
+    if (c.factura_fecha) { const f = new Date(c.factura_fecha + 'T00:00:00').getTime(); if (f >= ini.getTime() && f < fin.getTime()) cta[m].base += cobTotal(c); }
+    COB.pagos.filter(p => p.cobranza_id === c.id && p.fecha).forEach(p => { const f = new Date(p.fecha + 'T00:00:00').getTime(); if (f >= ini.getTime() && f < fin.getTime()) cta[m].cobMes += (+p.monto || 0); });
+  });
+  const kpi = (k, lbl, val, mon, sub) => '<div class="kpi kpi-click' + (COB.fVenc === k ? ' active' : '') + '" data-cobvenc="' + k + '"><div class="kpi-label">' + lbl + ' · ' + mon + '</div><div class="kpi-value">' + cobM(val, mon) + '</div><div class="kpi-sub">' + sub + '</div></div>';
+  const kpis = ['USD','ARS'].filter(m => cta[m].n).map(m => {
+    const obj = cta[m].base * 0.95, pct = obj > 0 ? Math.round(100 * cta[m].cobMes / obj) : 0;
+    return kpi('porcobrar', 'Por cobrar', cta[m].pend, m, cta[m].n + ' cobranza(s)') + kpi('vencido', 'Vencido', cta[m].venc, m, 'facturas con días > 0')
+      + kpi('porvencer', 'Por vencer', cta[m].porv, m, 'al día o sin factura')
+      + '<div class="kpi"><div class="kpi-label">Cobrado en el mes · ' + m + '</div><div class="kpi-value" style="color:' + (obj > 0 && cta[m].cobMes >= obj ? '#4f8a53' : '#b0584f') + '">' + cobM(cta[m].cobMes, m) + '</div><div class="kpi-sub">objetivo 95 % de lo facturado en el mes: ' + cobM(obj, m) + (obj > 0 ? ' · ' + pct + ' %' : '') + '</div></div>';
+  }).join('');
+
+  // Ageing de saldos en la moneda elegida (o la que tiene más cobranzas)
+  const monA = COB.fMoneda || (cta.USD.n >= cta.ARS.n ? 'USD' : 'ARS');
+  const age = {}; COB_TRAMOS.forEach(t => age[t.key] = { monto:0, n:0 }); let sinF = { monto:0, n:0 };
+  COB.lista.filter(enUn).forEach(c => { if (cobMon(c) !== monA) return; const s = cobSaldo(c); if (s <= 0) return; const t = cobTramo(c); if (!t) { sinF.monto += s; sinF.n++; return; } age[t.key].monto += s; age[t.key].n++; });
+  const maxA = Math.max(1, ...COB_TRAMOS.map(t => age[t.key].monto));
+  const ageHtml = COB_TRAMOS.map(t => { const a = age[t.key], col = t.key === 'aldia' ? '#4f8a53' : t.key === 't1_30' ? '#b3853a' : t.key === 't31_60' ? '#c2843a' : '#b0584f';
+    return '<div data-cobtramo="' + t.key + '" style="display:grid;grid-template-columns:60px 1fr 190px;gap:10px;align-items:center;padding:4px 6px;border-radius:7px;cursor:pointer;' + (COB.fTramo === t.key ? 'background:#f1efe6' : '') + '">'
+      + '<b style="font-size:12px">' + t.lbl + '</b><div style="height:12px;background:#eee9dc;border-radius:6px"><div style="height:12px;border-radius:6px;width:' + Math.round(100 * a.monto / maxA) + '%;background:' + col + '"></div></div>'
+      + '<span style="font-size:12px;text-align:right">' + cobM(a.monto, monA) + ' <span class="muted">(' + a.n + ')</span></span></div>'; }).join('');
+
+  const sel = (id, opts, v) => '<select id="' + id + '" style="padding:7px 9px;border:1px solid var(--line-strong);border-radius:8px;font-size:12.5px">' + opts.map(([k, l]) => '<option value="' + k + '"' + (k === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select>';
+  const hayF = COB.fEstado || COB.fMoneda || COB.fUnidad || COB.fTramo || COB.fVenc;
+  const filas = list.map(c => {
+    const m = cobMon(c), s = cobSaldo(c), est = cobEstado(c), d = cobDias(c), pl = cobPlanDe(c.id);
+    const proxPlan = pl.filter(r => r.estado === 'pendiente').sort((a, b) => String(a.fecha_estimada).localeCompare(String(b.fecha_estimada)))[0];
+    return '<tr class="clickable" data-cob="' + c.id + '" style="cursor:pointer">'
+      + '<td><b>' + esc(c.ref || '—') + '</b></td><td>' + esc(c.razon_social || '—') + '<br><span class="muted">' + esc(c.cuit || '') + '</span></td>'
+      + '<td>' + (COB_UN_LBL[cobUn(c)] || '') + '</td>'
+      + '<td>' + (c.factura_nro ? esc(c.factura_nro) + (c.factura_fecha ? '<br><span class="muted">' + fmtFecha(c.factura_fecha) + '</span>' : '') : '<span class="muted">—</span>') + '</td>'
+      + '<td class="num" style="font-weight:600;color:' + (d == null ? 'var(--muted)' : d <= 0 ? '#37432c' : d <= 30 ? '#b3853a' : '#b0584f') + '">' + (d == null ? 's/factura' : d <= 0 ? 'al día' : d + ' d') + '</td>'
+      + '<td>' + (pl.length ? (proxPlan ? esc(COB_TIPO[proxPlan.tipo] || proxPlan.tipo) + ' · ' + fmtFecha(proxPlan.fecha_estimada) + '<br><span class="muted">' + cobM(proxPlan.monto, m) + '</span>' : '<span class="muted">plan completo</span>') : '<span class="muted">sin plan</span>') + '</td>'
+      + '<td class="num">' + cobM(cobTotal(c), m) + '</td><td class="num" style="font-weight:700;color:' + (s > 0 ? '#b3853a' : '#4f8a53') + '">' + cobM(s, m) + '</td>'
+      + '<td><span class="badge ' + COB_EST_BADGE[est] + '">' + COB_EST_LBL[est] + '</span></td></tr>';
+  }).join('');
+
+  $main.innerHTML = cobTabs()
+    + (kpis ? '<div class="kpi-grid">' + kpis + '</div>' : '')
+    + (COB.lista.length ? '<div class="card" style="margin-bottom:14px">' + cardH('Ageing de saldos · ' + monA, 'días desde la emisión de la factura · tocá un tramo para filtrar') + '<div style="padding:10px 12px">' + ageHtml
+      + (sinF.n ? '<div class="muted" style="font-size:12px;margin-top:6px">' + sinF.n + ' cobranza(s) con saldo sin fecha de factura (' + cobM(sinF.monto, monA) + '): no entran al ageing.</div>' : '') + '</div></div>' : '')
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">'
+    + '<input id="cob-q" placeholder="Buscar ref, cliente, CUIT, factura…" value="' + esc(COB.q) + '" style="padding:7px 10px;border:1px solid var(--line-strong);border-radius:8px;font-size:12.5px;min-width:240px">'
+    + sel('cob-un', [['','Todas las unidades'],['rental','Rental'],['ventas','Ventas']], COB.fUnidad)
+    + sel('cob-est', [['','Todos los estados']].concat(Object.entries(COB_EST_LBL)), COB.fEstado)
+    + sel('cob-mon', [['','Todas las monedas'],['USD','USD'],['ARS','ARS']], COB.fMoneda)
+    + (hayF ? '<button class="btn ghost sm" id="cob-limpiar" type="button">Limpiar filtros</button>' : '')
+    + '<span class="muted" style="margin-left:auto;font-size:12px">' + list.length + ' cobranza(s)</span></div>'
+    + '<div class="card">' + (list.length ? '<div class="tbl-hscroll"><table class="grid"><thead><tr><th>Ref.</th><th>Cliente</th><th>Unidad</th><th>Factura</th><th>Días</th><th>Próximo cobro (plan)</th><th>Total</th><th>Saldo</th><th>Estado</th></tr></thead><tbody>' + filas + '</tbody></table></div>'
+      : '<div class="empty">No hay cobranzas con este filtro. Las ventas llegan solas cuando Comercial gana una OE.</div>') + '</div>';
+
+  cobTabsEventos();
+  const q = document.getElementById('cob-q');
+  q.addEventListener('input', () => { COB.q = q.value; const p = q.selectionStart; cobRenderLista(); const n = document.getElementById('cob-q'); n.focus(); n.setSelectionRange(p, p); });
+  [['cob-un','fUnidad'],['cob-est','fEstado'],['cob-mon','fMoneda']].forEach(([id, k]) => document.getElementById(id).addEventListener('change', e => { COB[k] = e.target.value; cobRenderLista(); }));
+  const lim = document.getElementById('cob-limpiar'); if (lim) lim.addEventListener('click', () => { Object.assign(COB, { fEstado:'', fMoneda:'', fUnidad:'', fTramo:'', fVenc:'' }); cobRenderLista(); });
+  $main.querySelectorAll('[data-cobvenc]').forEach(el => el.addEventListener('click', () => { COB.fVenc = COB.fVenc === el.dataset.cobvenc ? '' : el.dataset.cobvenc; cobRenderLista(); }));
+  $main.querySelectorAll('[data-cobtramo]').forEach(el => el.addEventListener('click', () => { COB.fTramo = COB.fTramo === el.dataset.cobtramo ? '' : el.dataset.cobtramo; cobRenderLista(); }));
+  $main.querySelectorAll('tr[data-cob]').forEach(tr => tr.addEventListener('click', () => cobAbrir(tr.dataset.cob)));
+}
+
+// Proyección: cobros del plan que faltan (pendientes o facturados), por mes y moneda.
+// Es la entrada de ventas al flujo de fondos: nace de lo que cargó Comercial.
+function cobProyHtml(){
+  if (!COB.planOk) return '<div class="card"><div class="empty">El plan de cobro todavía no está disponible (falta correr el SQL del plan de cobro en Supabase).</div></div>';
+  const hoy = hoyISO();
+  const vivos = COB.plan.filter(r => r.estado === 'pendiente' || r.estado === 'facturado');
+  if (!vivos.length) return '<div class="card"><div class="empty">No hay cobros proyectados. Aparecen cuando Comercial gana una OE de Ventas con su plan de cobro.</div></div>';
+  const meses = {}; vivos.forEach(r => { const k = String(r.fecha_estimada).slice(0, 7); (meses[k] = meses[k] || { USD:0, ARS:0, filas:[] }); meses[k][r.moneda === 'ARS' ? 'ARS' : 'USD'] += +r.monto || 0; meses[k].filas.push(r); });
+  const refDe = r => { const c = COB.lista.find(x => x.id === r.cobranza_id); return c ? (c.ref || '') + ' · ' + (c.razon_social || '') : '(sin cobranza vinculada)'; };
+  const atras = vivos.filter(r => r.fecha_estimada < hoy && r.estado === 'pendiente');
+  return '<div class="meta-bar" style="margin:0 0 12px">Cobros del plan que faltan (pendientes o ya facturados), agrupados por la fecha estimada que cargó Comercial. '
+    + (atras.length ? '<b style="color:#b0584f">' + atras.length + ' cobro(s) pendiente(s) con fecha estimada ya pasada.</b>' : '') + '</div>'
+    + '<div class="card"><div class="tbl-hscroll"><table class="grid"><thead><tr><th>Mes</th><th>Cobro</th><th>Venta</th><th>Factura</th><th>Estado</th><th>USD</th><th>ARS</th></tr></thead><tbody>'
+    + Object.keys(meses).sort().map(k => meses[k].filas.sort((a, b) => String(a.fecha_estimada).localeCompare(String(b.fecha_estimada))).map((r, i) =>
+        '<tr' + (r.fecha_estimada < hoy && r.estado === 'pendiente' ? ' class="revisar"' : '') + '><td>' + (i ? '' : '<b>' + k.slice(5) + '/' + k.slice(0, 4) + '</b>') + '</td>'
+        + '<td>' + esc(COB_TIPO[r.tipo] || r.tipo) + (r.descripcion ? ' · ' + esc(r.descripcion) : '') + '<br><span class="muted">' + fmtFecha(r.fecha_estimada) + ' · ' + (r.condicion === 'contado' ? 'contado' : 'a ' + r.dias + ' días de factura') + '</span></td>'
+        + '<td>' + esc(refDe(r)) + '</td><td>' + esc(cobEntNom(r.entidad_id)) + '</td><td><span class="badge ' + COB_PLAN_BADGE[r.estado] + '">' + COB_PLAN_EST[r.estado] + '</span></td>'
+        + '<td class="num">' + (r.moneda === 'ARS' ? '' : cobM(r.monto, 'USD')) + '</td><td class="num">' + (r.moneda === 'ARS' ? cobM(r.monto, 'ARS') : '') + '</td></tr>').join('')
+        + '<tr><td></td><td colspan="4" style="text-align:right"><b>Total ' + k.slice(5) + '/' + k.slice(0, 4) + '</b></td><td class="num"><b>' + cobM(meses[k].USD, 'USD') + '</b></td><td class="num"><b>' + cobM(meses[k].ARS, 'ARS') + '</b></td></tr>').join('')
+    + '</tbody></table></div></div>';
+}
+
+// ---------- Detalle de una cobranza ----------
+const cobLbl = t => '<div style="font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:700;margin-top:16px">' + t + '</div>';
+const cobLinea = (izq, der, acc) => '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:5px 0;border-bottom:1px dashed var(--line);font-size:12.5px"><div style="min-width:0">' + izq + '</div><div style="display:flex;gap:8px;align-items:center;white-space:nowrap">' + der + (acc || '') + '</div></div>';
+function cobAbrir(id){
+  const c = COB.lista.find(x => x.id === id); if (!c) return;
+  const m = cobMon(c), ed = SP.editar, d = cobDias(c), est = cobEstado(c);
+  const pl = cobPlanDe(id);
+  const pagos = COB.pagos.filter(p => p.cobranza_id === id).sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')));
+  const adics = COB.adic.filter(a => a.cobranza_id === id);
+  const gest = COB.gest.filter(g => g.cobranza_id === id).sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')));
+  const quitar = (tipo, xid) => ed ? '<button class="btn ghost sm" type="button" data-cobdel="' + tipo + '" data-id="' + xid + '" style="color:#b0584f">Quitar</button>' : '';
+  const planHtml = pl.length
+    ? pl.map(r => cobLinea('<b>' + esc(COB_TIPO[r.tipo] || r.tipo) + '</b>' + (r.descripcion ? ' · ' + esc(r.descripcion) : '') + ' — ' + (+r.porcentaje).toLocaleString('es-AR', { maximumFractionDigits:2 }) + ' %'
+          + '<br><span class="muted">' + fmtFecha(r.fecha_estimada) + ' · ' + (r.condicion === 'contado' ? 'contado' : 'a ' + r.dias + ' días de factura') + ' · factura ' + esc(cobEntNom(r.entidad_id))
+          + (r.tc_criterio ? ' · TC: ' + esc(r.tc_criterio) : '') + (r.garantia ? ' · garantía: ' + esc(r.garantia) : '') + '</span>',
+        '<b>' + cobM(r.monto, m) + '</b>',
+        ed ? '<select data-planest="' + r.id + '" style="padding:4px 6px;border:1px solid var(--line-strong);border-radius:7px;font-size:12px">' + Object.entries(COB_PLAN_EST).map(([k, l]) => '<option value="' + k + '"' + (k === r.estado ? ' selected' : '') + '>' + l + '</option>').join('') + '</select>'
+           : '<span class="badge ' + COB_PLAN_BADGE[r.estado] + '">' + COB_PLAN_EST[r.estado] + '</span>')).join('')
+      + '<div class="muted" style="font-size:11.5px;margin-top:4px">Lo carga Comercial: montos, fechas y condiciones no se editan acá. Si cambió lo acordado con el cliente, que Comercial actualice el plan (queda registrado con motivo).</div>'
+    : (cobFP(c).length ? cobFP(c).map(l => cobLinea(esc(l.concepto || '—'), l.monto != null ? '<b>' + cobM(l.monto, m) + '</b>' : '—')).join('') : '<div class="muted" style="font-size:12.5px;padding:4px 0">Sin forma de pago cargada.</div>');
+  const body = '<div class="frow c3">'
+      + [['Referencia', esc(c.ref || '—')], ['Cliente', esc(c.razon_social || '—')], ['CUIT', esc(c.cuit || '—')], ['Unidad', COB_UN_LBL[cobUn(c)] || ''],
+         ['Monto base', cobM(c.monto_total, m)], ['Adicionales', cobM(cobAdic(id), m)], ['Total a cobrar', '<b>' + cobM(cobTotal(c), m) + '</b>'],
+         ['Cobrado', '<span style="color:#4f8a53">' + cobM(cobPagado(id), m) + '</span>'], ['Saldo', '<b style="color:' + (cobSaldo(c) > 0 ? '#b3853a' : '#4f8a53') + '">' + cobM(cobSaldo(c), m) + '</b>'],
+         ['Factura (ERP)', c.factura_nro ? esc(c.factura_nro) : '<span class="muted">sin cargar</span>'],
+         ['Emisión / ageing', c.factura_fecha ? fmtFecha(c.factura_fecha) + ' · ' + (d <= 0 ? 'al día' : d + ' días') : '<span class="muted">cargá la fecha para el ageing</span>'],
+         ['Estado', '<span class="badge ' + COB_EST_BADGE[est] + '">' + COB_EST_LBL[est] + '</span>']]
+        .map(([l, v]) => '<div class="field" style="margin:0"><label>' + l + '</label><div style="font-size:13px">' + v + '</div></div>').join('') + '</div>'
+    + cobLbl(pl.length ? 'Plan de cobro (de Comercial)' : 'Forma de pago') + planHtml
+    + cobLbl('Adicionales (' + adics.length + ')') + (adics.length ? adics.map(a => cobLinea(esc(a.descripcion || '—'), '<b>' + cobM(a.monto, m) + '</b>', quitar('adicionales', a.id))).join('') : '<div class="muted" style="font-size:12.5px;padding:4px 0">Sin adicionales.</div>')
+    + cobLbl('Pagos recibidos (' + pagos.length + ')') + (pagos.length ? pagos.map(p => cobLinea(fmtFecha(p.fecha) + (p.medio ? ' · ' + esc(p.medio) : '') + (p.notas ? '<br><span class="muted">' + esc(p.notas) + '</span>' : ''), '<b>' + cobM(p.monto, m) + '</b>', quitar('pagos', p.id))).join('') : '<div class="muted" style="font-size:12.5px;padding:4px 0">Sin pagos registrados.</div>')
+    + cobLbl('Bitácora de gestión (' + gest.length + ')') + (gest.length ? gest.map(g => cobLinea('<b>' + esc(COB_GST[g.tipo] || g.tipo) + '</b> · ' + fmtFecha(g.fecha) + (g.usuario ? ' · ' + esc(g.usuario) : '') + (g.detalle ? '<br>' + esc(g.detalle) : ''), '', quitar('gestiones_cobranza', g.id))).join('') : '<div class="muted" style="font-size:12.5px;padding:4px 0">Sin gestiones registradas.</div>');
+  const pie = '<button class="btn ghost" type="button" id="cob-cerrar">Cerrar</button><button class="btn ghost" type="button" id="cob-print">Imprimir estado de cuenta</button>'
+    + (ed ? '<button class="btn ghost" type="button" id="cob-edit">Editar datos</button><button class="btn ghost" type="button" id="cob-gst">+ Gestión</button><button class="btn ghost" type="button" id="cob-adic">+ Adicional</button><button class="btn" type="button" id="cob-pago">+ Registrar pago</button>' : '');
+  abrirModal('Cobranza · ' + (c.ref || ''), body, pie, 'wide');
+  const on = (bid, fn) => { const b = document.getElementById(bid); if (b) b.addEventListener('click', fn); };
+  on('cob-cerrar', cerrarModal); on('cob-print', () => cobImprimir(id));
+  on('cob-edit', () => cobEditar(id)); on('cob-gst', () => cobFormGestion(id)); on('cob-adic', () => cobFormAdicional(id)); on('cob-pago', () => cobFormPago(id));
+  document.querySelectorAll('[data-cobdel]').forEach(b => b.addEventListener('click', async () => {
+    if (!confirm('¿Quitar este registro?')) return;
+    const { error } = await sb.from(b.dataset.cobdel).delete().eq('id', b.dataset.id);
+    if (error) return toast('Error: ' + error.message);
+    await cobRecargar(); await cobRecalcEstado(id); toast('Quitado'); cobAbrir(id);
+  }));
+  document.querySelectorAll('[data-planest]').forEach(s => s.addEventListener('change', async () => {
+    const { error } = await sb.rpc('cobro_plan_marcar', { p_id: s.dataset.planest, p_estado: s.value });
+    if (error) { toast('Error: ' + error.message); return cobAbrir(id); }
+    const r = COB.plan.find(x => x.id === s.dataset.planest); if (r) r.estado = s.value; toast('Cobro marcado como ' + COB_PLAN_EST[s.value].toLowerCase());
+  }));
+}
+// Estado pendiente / parcial / cobrado guardado en la tabla (lo usan otros informes)
+async function cobRecalcEstado(id){
+  const c = COB.lista.find(x => x.id === id); if (!c) return;
+  const nuevo = cobEstado(c);
+  if (nuevo !== c.estado) { const { error } = await sb.from('cobranzas').update({ estado: nuevo }).eq('id', id); if (!error) c.estado = nuevo; }
+}
+function cobForm(titulo, campos, onSave, idVolver){
+  abrirModal(titulo, campos, '<button class="btn ghost" type="button" id="cobf-volver">Volver</button><button class="btn" type="button" id="cobf-ok">Guardar</button>');
+  document.getElementById('cobf-volver').addEventListener('click', () => cobAbrir(idVolver));
+  document.getElementById('cobf-ok').addEventListener('click', async () => {
+    const b = document.getElementById('cobf-ok'); b.disabled = true;
+    try { const ok = await onSave(); if (ok !== false) { await cobRecargar(); await cobRecalcEstado(idVolver); cobAbrir(idVolver); } }
+    catch (e) { toast('Error: ' + (e.message || e)); }
+    finally { b.disabled = false; }
+  });
+}
+const cobV = id => (document.getElementById(id) || {}).value || '';
+const cobNum = s => parseFloat(String(s).replace(/\./g, '').replace(',', '.')) || parseFloat(s) || 0;
+function cobFormPago(id){
+  cobForm('Registrar pago', '<div class="frow c3"><div class="field"><label>Fecha</label><input id="pg-f" type="date" value="' + hoyISO() + '"></div>'
+    + '<div class="field"><label>Monto</label><input id="pg-m" placeholder="0"></div><div class="field"><label>Medio</label><select id="pg-md">'
+    + ['Transferencia','Cheque','Efectivo','Depósito','Otro'].map(x => '<option>' + x + '</option>').join('') + '</select></div></div>'
+    + '<div class="field"><label>Observaciones</label><input id="pg-n" placeholder="N° de comprobante, banco, a qué cobro del plan corresponde…"></div>',
+    async () => { const monto = cobNum(cobV('pg-m')); if (!(monto > 0)) { toast('Ingresá un monto válido'); return false; }
+      const { error } = await sb.from('pagos').insert({ cobranza_id:id, fecha:cobV('pg-f') || null, monto, medio:cobV('pg-md'), notas:cobV('pg-n').trim() || null }); if (error) throw error; toast('Pago registrado'); }, id);
+}
+function cobFormAdicional(id){
+  cobForm('Agregar adicional', '<div class="field"><label>Descripción</label><input id="ad-d" placeholder="Ej.: flete extra, módulo adicional, ajuste"></div><div class="field"><label>Monto</label><input id="ad-m" placeholder="0"></div>',
+    async () => { const monto = cobNum(cobV('ad-m')), d = cobV('ad-d').trim(); if (!(monto > 0) || !d) { toast('Completá descripción y monto'); return false; }
+      const { error } = await sb.from('adicionales').insert({ cobranza_id:id, descripcion:d, monto }); if (error) throw error; toast('Adicional agregado'); }, id);
+}
+function cobFormGestion(id){
+  cobForm('Registrar gestión', '<div class="frow c2"><div class="field"><label>Fecha</label><input id="gs-f" type="date" value="' + hoyISO() + '"></div><div class="field"><label>Tipo</label><select id="gs-t">'
+    + Object.entries(COB_GST).map(([k, l]) => '<option value="' + k + '">' + l + '</option>').join('') + '</select></div></div>'
+    + '<div class="field"><label>Detalle</label><textarea id="gs-d" placeholder="Ej.: se reclamó por mail a Tesorería del cliente; prometen pago el viernes."></textarea></div>',
+    async () => { const det = cobV('gs-d').trim(); if (!det && cobV('gs-t') === 'nota') { toast('Escribí el detalle'); return false; }
+      const { error } = await sb.from('gestiones_cobranza').insert({ cobranza_id:id, fecha:cobV('gs-f') || null, tipo:cobV('gs-t'), detalle:det || null, usuario:SP.yo || null }); if (error) throw error; toast('Gestión registrada'); }, id);
+}
+function cobEditar(id){
+  const c = COB.lista.find(x => x.id === id); if (!c) return;
+  const conPlan = cobPlanDe(id).length > 0;
+  // Con plan de cobro, monto / moneda / unidad / forma de pago son input de Comercial: solo lectura.
+  cobForm('Editar cobranza', '<div class="frow c2">'
+    + '<div class="field"><label>Razón social</label><input id="ce-r" value="' + esc(c.razon_social || '') + '"></div><div class="field"><label>CUIT</label><input id="ce-c" value="' + esc(c.cuit || '') + '"></div>'
+    + '<div class="field"><label>N° de factura (ERP)</label><input id="ce-fn" value="' + esc(c.factura_nro || '') + '" placeholder="A-0001-00012345"></div><div class="field"><label>Fecha de emisión</label><input id="ce-ff" type="date" value="' + esc(c.factura_fecha || '') + '"></div>'
+    + (conPlan ? '' : '<div class="field"><label>Monto base</label><input id="ce-m" value="' + esc(String(c.monto_total || 0)) + '"></div><div class="field"><label>Moneda</label><select id="ce-mo">'
+      + ['USD','ARS'].map(x => '<option' + (x === cobMon(c) ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div>')
+    + '</div>' + (conPlan ? '<div class="muted" style="font-size:12px">Monto, moneda y forma de pago vienen del plan de cobro de Comercial y no se editan acá.</div>' : ''),
+    async () => { const u = { razon_social:cobV('ce-r').trim() || null, cuit:cobV('ce-c').trim() || null, factura_nro:cobV('ce-fn').trim() || null, factura_fecha:cobV('ce-ff') || null };
+      if (!conPlan) { u.monto_total = cobNum(cobV('ce-m')); u.moneda = cobV('ce-mo'); }
+      const { error } = await sb.from('cobranzas').update(u).eq('id', id); if (error) throw error; toast('Cobranza actualizada'); }, id);
+}
+function cobImprimir(id){
+  const c = COB.lista.find(x => x.id === id); if (!c) return;
+  const m = cobMon(c), pl = cobPlanDe(id);
+  const pagos = COB.pagos.filter(p => p.cobranza_id === id).sort((a, b) => String(a.fecha || '').localeCompare(String(b.fecha || '')));
+  const adics = COB.adic.filter(a => a.cobranza_id === id);
+  const fila = (a, b) => '<tr><td>' + a + '</td><td style="text-align:right">' + b + '</td></tr>';
+  const fp = pl.length ? pl.map(r => fila(esc((COB_TIPO[r.tipo] || r.tipo) + (r.descripcion ? ' · ' + r.descripcion : '') + ' — ' + fmtFecha(r.fecha_estimada)), cobM(r.monto, m))).join('')
+    : cobFP(c).map(l => fila(esc(l.concepto || '—'), l.monto != null ? cobM(l.monto, m) : '—')).join('');
+  const w = window.open('', '_blank'); if (!w) return toast('El navegador bloqueó la ventana de impresión');
+  w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Estado de cuenta ' + esc(c.ref || '') + '</title><style>body{font-family:Arial,sans-serif;color:#37432c;margin:32px}h1{font-size:20px;margin:0}h2{font-size:13px;letter-spacing:.08em;text-transform:uppercase;border-bottom:2px solid #37432c;padding-bottom:4px;margin-top:22px}table{width:100%;border-collapse:collapse;font-size:12.5px}td{padding:5px 4px;border-bottom:1px solid #ddd}.tot td{font-weight:bold;border-top:2px solid #37432c}</style></head><body>'
+    + '<h1>4housing · Estado de cuenta</h1><div style="font-size:12px;margin-top:4px">Ref. ' + esc(c.ref || '—') + ' · ' + fmtFecha(hoyISO()) + '</div>'
+    + '<h2>Cliente</h2><div style="font-size:12.5px">' + esc(c.razon_social || '—') + ' · CUIT ' + esc(c.cuit || '—') + '<br>Factura: ' + esc(c.factura_nro || '—') + (c.factura_fecha ? ' · emitida ' + fmtFecha(c.factura_fecha) : '') + '</div>'
+    + '<h2>Detalle</h2><table>' + fila('Monto base de la operación', cobM(c.monto_total, m)) + adics.map(a => fila(esc(a.descripcion || '—'), cobM(a.monto, m))).join('') + '<tr class="tot"><td>TOTAL A COBRAR</td><td style="text-align:right">' + cobM(cobTotal(c), m) + '</td></tr></table>'
+    + '<h2>Forma de pago acordada</h2><table>' + (fp || fila('Sin desglose', '')) + '</table>'
+    + '<h2>Pagos recibidos</h2><table>' + (pagos.length ? pagos.map(p => fila(fmtFecha(p.fecha) + ' · ' + esc(p.medio || '') + (p.notas ? ' · ' + esc(p.notas) : ''), cobM(p.monto, m))).join('') : fila('Sin pagos registrados', '')) + '</table>'
+    + '<table style="margin-top:14px"><tr class="tot"><td>SALDO PENDIENTE</td><td style="text-align:right">' + cobM(cobSaldo(c), m) + '</td></tr></table>'
+    + '<script>window.onload=()=>window.print()<\/script></body></html>');
+  w.document.close();
+}
+// Instructivo de Cobranzas (texto fijo; si cambia el circuito, actualizar acá)
+function cobGuia(){
+  return GUIA_CSS
+    + guiaSec('Para qué sirve', 'Seguimiento de lo que hay que cobrar de cada venta (Rental y Ventas): factura, pagos, adicionales, gestiones y estado de cuenta. '
+      + 'Hasta diciembre de 2026 vivía en el CRM Comercial; ahora es trabajo de Administración.')
+    + guiaSec('De dónde salen los datos', '<ul>'
+      + '<li>La cobranza la crea <b>Comercial</b> sola, cuando gana una OE. No se cargan cobranzas a mano.</li>'
+      + '<li>En las ventas, Comercial está obligado a cargar el <b>plan de cobro</b> antes de ganar: una fila por cobro (anticipo, certificaciones, hitos, saldo) con %, monto, fecha estimada, condición (contado o N días de factura), criterio de tipo de cambio, garantía y <b>entidad que factura</b>.</li>'
+      + '<li>Lo que carga Comercial (monto, moneda y plan) <b>no se edita acá</b>. Si lo acordado con el cliente cambió, lo actualiza Comercial en la OE: le pide motivo y queda registrado.</li></ul>')
+    + guiaSec('Qué se hace acá', '<ol>'
+      + '<li><b>Editar datos</b>: N° y fecha de la factura del ERP (la fecha alimenta el ageing), razón social y CUIT.</li>'
+      + '<li>En el detalle, marcar cada cobro del plan como <b>Facturado</b> o <b>Cobrado</b> a medida que avanza.</li>'
+      + '<li><b>Registrar pago</b> con fecha, monto y medio. El estado de la cobranza (pendiente / parcial / cobrado) se calcula solo con los pagos contra el total.</li>'
+      + '<li><b>Adicional</b>: conceptos que se suman después de la venta (flete extra, ajuste…).</li>'
+      + '<li><b>Gestión</b>: bitácora de reclamos, envíos de factura, promesas de pago. Queda firmada con tu usuario.</li>'
+      + '<li><b>Imprimir estado de cuenta</b> para mandarle al cliente.</li></ol>')
+    + guiaSec('Indicadores', '<ul><li><b>Por cobrar / Vencido / Por vencer</b> por moneda (tocá uno para filtrar). Vencido = factura con días desde la emisión.</li>'
+      + '<li><b>Cobrado en el mes</b> contra un objetivo del 95 % de lo facturado en el mes.</li>'
+      + '<li><b>Ageing</b>: saldos por tramo de días desde la emisión; las cobranzas sin fecha de factura no entran.</li>'
+      + '<li><b>Proyección de cobros</b>: los cobros del plan que faltan, por mes, con su fecha estimada. Es la entrada de ventas al flujo de fondos. En amarillo, los pendientes con fecha ya pasada.</li></ul>')
+    + guiaSec('Permisos', 'Sección «Cobranzas» en la pantalla Usuarios del portal (ver / editar). Comercial puede ver las cobranzas pero no editarlas.');
+}
+
 async function spCargar(){
   try {
     const [lista, pend, pagos, oci, prov, meta] = await Promise.all([
@@ -1805,7 +2121,7 @@ function colAnchos(table){
 
 /* ---------- Pantalla ---------- */
 // Todas las tablas llaman a spRender() al filtrar/ordenar: dibuja la solapa activa.
-function spRender(){ if (VISTA === 'tar') tarRender(); else if (VISTA === 'cuy') cuyRender(); else if (SP.cargado) spRenderSol(); else $main.innerHTML = '<div class="empty">Cargando…</div>'; }
+function spRender(){ if (VISTA === 'tar') tarRender(); else if (VISTA === 'cob') cobRender(); else if (VISTA === 'cuy') cuyRender(); else if (SP.cargado) spRenderSol(); else $main.innerHTML = '<div class="empty">Cargando…</div>'; }
 function spRenderSol(){
   const tab = (id, l) => '<button class="mtab' + (SP.tab === id ? ' active' : '') + '" data-tab="' + id + '">' + l + '</button>';
   // Carga de informes: arriba a la derecha, como los botones de acción de la topbar de Compras
