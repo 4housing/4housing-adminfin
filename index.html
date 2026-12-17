@@ -6059,6 +6059,10 @@ function fluFechaCelda(v){
   if (m) { const y = m[3].length === 2 ? '20' + m[3] : m[3]; return y + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0'); }
   m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[0] : null;
 }
+// El efecto sale de la variación del «Saldo Final» (MONTO menos impuestos bancarios). Si esa variación no condice con el
+// MONTO (más de 5 % y más de $ 1 M de diferencia), la fórmula del saldo está rota en la planilla: se usa el MONTO.
+const fluSaltoRaro = (efecto, monto) => Math.abs(efecto - monto) > Math.abs(monto) * 0.05 + 1e6;
+const FLU_VIEJO = 60;   // días: lo proyectado con más atraso que esto es una partida vieja y no se cuenta
 const fluNum = v => typeof v === 'number' ? v : (v == null || v === '' ? null : (isNaN(+String(v).replace(',', '.')) ? null : +String(v).replace(',', '.')));
 function fluLeerExcel(buf, nombreArchivo){
   if (!window.XLSX) throw new Error('No cargó la librería de Excel');
@@ -6092,7 +6096,8 @@ function fluLeerExcel(buf, nombreArchivo){
     const r = rows[i]; if (!r) continue;
     const fecha = fluFechaCelda(g(r, C.vto)); const monto = fluNum(g(r, C.monto)); const saldo = fluNum(g(r, C.saldo));
     if (!fecha || (monto == null && saldo == null)) continue;
-    const efecto = saldo != null ? saldo - prev : monto; if (saldo != null) prev = saldo;
+    let efecto = saldo != null ? saldo - prev : monto; if (saldo != null) prev = saldo;
+    if (monto != null && fluSaltoRaro(efecto, monto)) efecto = monto;   // saldo con la fórmula rota en la planilla
     if (!efecto || Math.abs(efecto) < 0.5) continue;
     const cat = String(g(r, C.cat) || '').trim(), letra = /^[A-Z]\s*-/.test(cat) ? cat[0] : '';
     const numero = String(g(r, C.num) == null ? '' : g(r, C.num)).trim(), detalle = String(g(r, C.det) || '').trim();
@@ -6208,19 +6213,21 @@ function fluReemplazado(m, cp){
 }
 // Lista de eventos de la base: [{clave, fecha, dia, efecto, ...}] solo bancos en pesos
 function fluBase(){
-  const hoy = fluHoy(), cp = fluConPlan(), ev = [], reempl = [];
+  const hoy = fluHoy(), cp = fluConPlan(), ev = [], reempl = [], viejos = [];
   for (const m0 of FLU.movs) {
     if (m0.moneda !== 'ARS' || m0.letra === 'E') continue;
     const a = FLU.ajustes[m0.clave];
     if (a && a.excluir) continue;
-    const m = Object.assign({}, m0, a ? { fecha: a.fecha || m0.fecha, efecto: a.efecto != null ? +a.efecto : +m0.efecto, ajustado: true } : { efecto: +m0.efecto });
+    const ef0 = (m0.monto != null && fluSaltoRaro(+m0.efecto, +m0.monto)) ? +m0.monto : +m0.efecto;
+    const m = Object.assign({}, m0, a ? { fecha: a.fecha || m0.fecha, efecto: a.efecto != null ? +a.efecto : ef0, ajustado: true } : { efecto: ef0, saltoRaro: ef0 !== +m0.efecto });
+    if (!(a && a.fecha) && fluDia(m.fecha, hoy) < -FLU_VIEJO) { viejos.push(Object.assign(m, { motivo: 'más de ' + FLU_VIEJO + ' días de atraso' })); continue; }
     const rz = FLU.planOk ? fluReemplazado(m, cp) : ''; if (rz) { reempl.push(Object.assign(m, { motivo: rz })); continue; }
     ev.push(m);
   }
   if (FLU.planOk) for (const p0 of fluPlanEventos()) { if (!p0.enPesos) continue; const a = FLU.ajustes[p0.clave]; if (a && a.excluir) continue;
     ev.push(Object.assign({}, p0, a ? { fecha: a.fecha || p0.fecha, efecto: a.efecto != null ? +a.efecto : p0.efecto, ajustado: true } : {})); }
   ev.forEach(e => { e.dia = Math.max(0, fluDia(e.fecha, hoy)); e.atrasado = fluDia(e.fecha, hoy) < 0; });
-  return { ev, reempl };
+  return { ev, reempl, viejos };
 }
 const fluSaldoIni = () => ((FLU.foto && FLU.foto.bancos) || []).filter(b => b.moneda === 'ARS').reduce((s, b) => s + (+b.saldo_hoy || 0), 0);
 function fluLoan(L, hoy){
@@ -6462,8 +6469,9 @@ function fluEscHtml(){
 // ---- Movimientos (detalle con correcciones) ----
 function fluMovsHtml(){
   const base = fluBase(), F = FLU.fil, q = fold(F.q);
-  let lista = base.ev.map(e => Object.assign({ estado: e.ajustado ? 'corregido' : '' }, e))
+  let lista = base.ev.map(e => Object.assign({ estado: e.ajustado ? 'corregido' : e.saltoRaro ? 'saldo roto en la planilla: se usa el MONTO' : '' }, e))
     .concat(base.reempl.map(e => Object.assign({ estado: 'reemplazado', dia: Math.max(0, fluDia(e.fecha, fluHoy())) }, e)))
+    .concat(base.viejos.map(e => Object.assign({ estado: 'partida vieja · no se cuenta', dia: 0 }, e)))
     .concat(FLU.movs.filter(m => m.moneda === 'ARS' && FLU.ajustes[m.clave] && FLU.ajustes[m.clave].excluir).map(m => Object.assign({ estado: 'excluido', dia: Math.max(0, fluDia(m.fecha, fluHoy())) }, m)));
   if (F.banco) lista = lista.filter(e => e.banco === F.banco);
   if (F.letra) lista = lista.filter(e => e.letra === F.letra);
@@ -6472,7 +6480,7 @@ function fluMovsHtml(){
   lista.sort((a, b) => a.dia - b.dia || a.efecto - b.efecto);
   const bancos = [...new Set(base.ev.map(e => e.banco).concat(base.reempl.map(e => e.banco)))].sort();
   const sel = (id, v, ops) => '<select id="' + id + '" style="padding:5px;border:1px solid var(--line-strong);border-radius:7px">' + ops.map(([k, l]) => '<option value="' + k + '"' + (k === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select>';
-  const tot = lista.filter(e => e.estado !== 'reemplazado' && e.estado !== 'excluido').reduce((s, e) => s + e.efecto, 0);
+  const tot = lista.filter(e => e.estado !== 'reemplazado' && e.estado !== 'excluido' && !String(e.estado).startsWith('partida vieja')).reduce((s, e) => s + e.efecto, 0);
   return '<div class="card" style="padding:12px 14px;margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">'
     + '<input id="fm-q" placeholder="Buscar proveedor, cliente, detalle, proyecto…" value="' + esc(F.q) + '" style="flex:1 1 220px;padding:6px 8px;border:1px solid var(--line-strong);border-radius:7px">'
     + sel('fm-banco', F.banco, [['', 'Todos los bancos']].concat(bancos.map(b => [b, b])))
@@ -6480,14 +6488,14 @@ function fluMovsHtml(){
     + sel('fm-solo', F.solo, [['', 'Entradas y salidas'], ['ent', 'Solo entradas'], ['sal', 'Solo salidas'], ['corr', 'Corregidos, reemplazados o excluidos']])
     + '<span class="muted" style="font-size:12px">' + lista.length + ' movimientos · neto ' + fluM(tot) + '</span></div>'
     + '<div class="card"><div class="tbl-hscroll"><table class="grid"><thead><tr><th>Fecha</th><th>Banco</th><th>Movimiento</th><th class="r">Importe</th><th></th></tr></thead><tbody>'
-    + lista.slice(0, 600).map(e => '<tr' + (e.estado === 'reemplazado' || e.estado === 'excluido' ? ' style="opacity:.55"' : '') + '><td style="white-space:nowrap">' + fluD(e.fecha) + (e.atrasado ? ' <span class="badge b-rojo">atrasado</span>' : '') + '</td><td>' + esc(e.banco) + '</td>'
+    + lista.slice(0, 600).map(e => '<tr' + (e.estado === 'reemplazado' || e.estado === 'excluido' || String(e.estado).startsWith('partida vieja') ? ' style="opacity:.55"' : '') + '><td style="white-space:nowrap">' + fluD(e.fecha) + (e.atrasado ? ' <span class="badge b-rojo">atrasado</span>' : '') + '</td><td>' + esc(e.banco) + '</td>'
       + '<td><span class="muted">' + esc(e.letra) + '</span> ' + esc(e.nombre || e.cod || '') + (e.cheque ? ' <span class="badge b-azul">cheque</span>' : '') + (e.estado ? ' <span class="badge ' + (e.estado === 'corregido' ? 'b-ambar' : 'b-gris') + '">' + e.estado + (e.motivo ? ': ' + esc(e.motivo) : '') + '</span>' : '')
       + '<div class="muted" style="font-size:11px">' + esc(e.detalle || '') + (e.if_cc ? ' · IF/CC ' + esc(e.if_cc) : '') + (e.oc_pe ? ' · ' + esc(e.oc_pe) : '') + (FLU.ajustes[e.clave] && FLU.ajustes[e.clave].nota ? ' · nota: ' + esc(FLU.ajustes[e.clave].nota) : '') + '</div></td>'
       + '<td class="r" style="white-space:nowrap">' + fluM(e.efecto) + '</td><td>' + (SP.editar && e.estado !== 'reemplazado' ? '<button class="btn ghost sm" type="button" data-fluaj="' + esc(e.clave) + '">Corregir</button>' : '') + '</td></tr>').join('')
     + '</tbody></table></div>' + (lista.length > 600 ? '<div class="muted" style="padding:8px 14px;font-size:12px">Se muestran los primeros 600: usá los filtros.</div>' : '') + '</div>';
 }
 function fluFormAjuste(clave){
-  const m = FLU.movs.find(x => x.clave === clave) || fluPlanEventos().find(x => x.clave === clave); if (!m) return;
+  const m0 = FLU.movs.find(x => x.clave === clave), m = m0 ? Object.assign({}, m0, { efecto: (m0.monto != null && fluSaltoRaro(+m0.efecto, +m0.monto)) ? +m0.monto : +m0.efecto }) : fluPlanEventos().find(x => x.clave === clave); if (!m) return;
   const a = FLU.ajustes[clave] || {};
   abrirModal('Corregir movimiento', '<div class="muted" style="font-size:12.5px;margin-bottom:10px">' + esc(m.banco) + ' · ' + fluD(m.fecha) + ' · ' + esc(m.nombre || '') + ' · ' + esc(m.detalle || '') + ' · ' + fluM(+m.efecto) + '<br>La corrección se guarda en la app (no toca el Excel) y sigue valiendo en las próximas lecturas mientras el movimiento no cambie.</div>'
     + '<div class="frow c2"><div class="field"><label>Fecha</label><input id="fa-f" type="date" value="' + esc(a.fecha || m.fecha) + '"></div><div class="field"><label>Importe en pesos (− = salida)</label><input id="fa-m" value="' + (a.efecto != null ? a.efecto : m.efecto) + '"></div></div>'
@@ -6551,7 +6559,8 @@ function fluGuia(){
     + '<li><b>Actualizar desde SharePoint</b> lee las conciliaciones de <b>Contabilidad / 03. BANCOS</b> («N- Banco - NOMBRE - …xlsx»). Si SharePoint no responde, <b>Subir Excel</b> lee los archivos que elijas. Cada lectura queda guardada (las últimas 12).</li>'
     + '<li>De cada conciliación se toma el <b>saldo de la fila HOY</b> (columna A) y los movimientos <b>después de HOY</b> (proyectados). El importe de cada uno es la variación del «Saldo Final»: el MONTO menos los impuestos bancarios.</li>'
     + '<li>No se cuentan las <b>E-</b> (transferencias entre cuentas, FCI, plazo fijo, atesoramiento): se compensan entre bancos.</li>'
-    + '<li>Lo proyectado con fecha ya pasada se cuenta <b>hoy</b> (aparece como atrasado).</li>'
+    + '<li>Lo proyectado con fecha ya pasada se cuenta <b>hoy</b> (aparece como atrasado). Lo que tiene <b>más de 60 días de atraso</b> es una partida vieja de la planilla y <b>no se cuenta</b>: figura en Movimientos y, si sí va a entrar o salir, con Corregir se le pone fecha.</li>'
+    + '<li>Si en una fila el salto del «Saldo Final» no coincide con el MONTO (la fórmula del saldo está rota en la planilla), se usa el MONTO; en Movimientos figura como «saldo roto en la planilla».</li>'
     + '<li>Solo suman los <b>bancos en pesos</b>. Las cuentas en dólares y Santander UY se muestran arriba, aparte. Santander UY tiene formato de extracto (FECHA, IMPORTE, SALDO): se toma el saldo a hoy de cada hoja.</li></ul>'
     + '<h4>Tablero y gráfico</h4><ul><li><b>Período</b>: 7, 15 o 30 días, 3 o 6 meses, o <b>Elegir fechas</b> (desde / hasta). Los indicadores, el gráfico y las tablas siguen el período.</li>'
     + '<li>El gráfico muestra el <b>consolidado</b> (línea gruesa, relleno verde si el saldo es positivo y rojo si es negativo) y una línea por <b>banco</b> y otra para las <b>ventas del plan de cobro</b>. Tocando un nombre de la leyenda se muestra u oculta su línea. Pasando el mouse se ve la fecha y el saldo de cada línea.</li>'
