@@ -1637,10 +1637,12 @@ const cobM = (v, mon) => fmtMonto(v, mon);
 const cobAdic = id => COB.adic.filter(a => a.cobranza_id === id).reduce((s, a) => s + (+a.monto || 0), 0);
 const cobTotal = c => (+c.monto_total || 0) + cobAdic(c.id);
 // Un pago en otra moneda (ej. pesos para un contrato en USD) se pasa a la moneda de la cobranza con su TC del cobro.
-const pagoEnMon = (p, mon) => { const pm = p.moneda || mon, tc = +p.tc_cobro || 0, v = +p.monto || 0;
+// Los montos del plan y de la cobranza son SIN IVA: de cada pago se toma el neto (monto cobrado − IVA incluido).
+const pagoEnMon = (p, mon) => { const pm = p.moneda || mon, tc = +p.tc_cobro || 0, v = (+p.monto || 0) - (+p.iva || 0);
   if (pm === mon || !tc) return v; return pm === 'ARS' ? v / tc : v * tc; };
 const cobPagado = id => { const c = COB.lista.find(x => x.id === id), mon = c ? cobMon(c) : 'USD';
   return COB.pagos.filter(p => p.cobranza_id === id).reduce((s, p) => s + pagoEnMon(p, mon), 0); };
+const cobIvaPct = r => (r && r.factura_iva_pct != null) ? +r.factura_iva_pct : (r && String(r.entidad_id || '').startsWith('uy_') ? 22 : 21);
 const cobroImputado = r => COB.pagos.filter(p => p.cobro_plan_id === r.id).reduce((s, p) => s + pagoEnMon(p, r.moneda || 'USD'), 0);
 // Vencimiento de un cobro facturado: fecha de factura + días de la condición.
 const cobroVence = r => { if (!r.factura_fecha) return null; const d = new Date(r.factura_fecha + 'T00:00:00'); if (r.condicion === 'dias_factura') d.setDate(d.getDate() + (+r.dias || 0));
@@ -1827,7 +1829,8 @@ function cobAbrir(id){
     + cobLbl('Pagos recibidos (' + pagos.length + ')') + (pagos.length ? pagos.map(p => { const pr = p.cobro_plan_id && COB.plan.find(x => x.id === p.cobro_plan_id), pm = p.moneda || m;
         return cobLinea(fmtFecha(p.fecha) + (p.medio ? ' · ' + esc(p.medio) : '') + (pr ? ' · <b>' + esc(COB_TIPO[pr.tipo] || pr.tipo) + (pr.descripcion ? ' ' + esc(pr.descripcion) : '') + '</b>' : '')
           + (p.tc_cobro ? '<br><span class="muted">TC del cobro ' + (+p.tc_cobro).toLocaleString('es-AR') + (p.dif_cambio != null ? ' · diferencia de cambio ' + cobM(p.dif_cambio, 'ARS') : '') + '</span>' : '')
-          + (p.notas ? '<br><span class="muted">' + esc(p.notas) + '</span>' : ''), '<b>' + cobM(p.monto, pm) + '</b>', quitar('pagos', p.id)); }).join('') : '<div class="muted" style="font-size:12.5px;padding:4px 0">Sin pagos registrados.</div>')
+          + (+p.iva ? '<br><span class="muted">incluye IVA ' + cobM(p.iva, pm) + ' · neto ' + cobM((+p.monto) - (+p.iva), pm) + '</span>' : '')
+          + (p.notas ? '<br><span class="muted">' + esc(p.notas) + '</span>' : ''), '<b>' + cobM(p.monto, pm) + '</b>' + (ed ? ' <button class="btn ghost sm" type="button" data-pagoed="' + p.id + '">Editar</button>' : ''), quitar('pagos', p.id)); }).join('') : '<div class="muted" style="font-size:12.5px;padding:4px 0">Sin pagos registrados.</div>')
     + cobLbl('Bitácora de gestión (' + gest.length + ')') + (gest.length ? gest.map(g => cobLinea('<b>' + esc(COB_GST[g.tipo] || g.tipo) + '</b> · ' + fmtFecha(g.fecha) + (g.usuario ? ' · ' + esc(g.usuario) : '') + (g.detalle ? '<br>' + esc(g.detalle) : ''), '', quitar('gestiones_cobranza', g.id))).join('') : '<div class="muted" style="font-size:12.5px;padding:4px 0">Sin gestiones registradas.</div>');
   const pie = '<button class="btn ghost" type="button" id="cob-cerrar">Cerrar</button><button class="btn ghost" type="button" id="cob-print">Imprimir estado de cuenta</button>'
     + (ed ? '<button class="btn ghost" type="button" id="cob-edit">Editar datos</button><button class="btn ghost" type="button" id="cob-gst">+ Gestión</button><button class="btn ghost" type="button" id="cob-adic">+ Adicional</button><button class="btn" type="button" id="cob-pago">+ Registrar pago</button>' : '');
@@ -1842,7 +1845,8 @@ function cobAbrir(id){
     await cobRecargar(); await cobRecalcEstado(id); toast('Quitado'); cobAbrir(id);
   }));
   document.querySelectorAll('[data-facturar]').forEach(b => b.addEventListener('click', () => cobFormFacturar(id, b.dataset.facturar)));
-  document.querySelectorAll('[data-cobrar]').forEach(b => b.addEventListener('click', () => cobFormCobrar(id, b.dataset.cobrar)));
+  document.querySelectorAll('[data-cobrar]').forEach(b => b.addEventListener('click', () => cobFormCobro(id, b.dataset.cobrar)));
+  document.querySelectorAll('[data-pagoed]').forEach(b => b.addEventListener('click', () => { const p = COB.pagos.find(x => x.id === b.dataset.pagoed); if (p) cobFormCobro(id, p.cobro_plan_id || '', p); }));
   document.querySelectorAll('[data-planest]').forEach(s => s.addEventListener('change', async () => {
     if (!s.value) return;
     if (!confirm('¿Cambiar el estado de este cobro a «' + COB_PLAN_EST[s.value] + '»? (corrección manual)')) { s.value = ''; return; }
@@ -1877,49 +1881,76 @@ function cobroAcciones(r){
 }
 // Facturar un cobro del plan: N°, fecha, moneda, monto y TC aplicado (si se factura en otra moneda).
 function cobFormFacturar(cobId, rid){
-  const r = COB.plan.find(x => x.id === rid); if (!r) return; const mon = r.moneda || 'USD';
-  cobForm('Facturar · ' + (COB_TIPO[r.tipo] || r.tipo) + (r.descripcion ? ' · ' + r.descripcion : ''),
-    '<div class="muted" style="font-size:12.5px;margin-bottom:10px">A facturar según el plan: <b>' + cobM(r.monto, mon) + '</b>' + (r.tc_criterio ? ' · criterio de TC: ' + esc(r.tc_criterio) : '') + ' · factura ' + esc(cobEntNom(r.entidad_id)) + '</div>'
-    + '<div class="frow c3"><div class="field"><label>N° de factura</label><input id="fc-n" placeholder="A-0001-00012345"></div>'
-    + '<div class="field"><label>Fecha</label><input id="fc-f" type="date" value="' + hoyISO() + '"></div>'
-    + '<div class="field"><label>Moneda de la factura</label><select id="fc-m"><option' + (mon === 'USD' ? ' selected' : '') + '>USD</option><option' + (mon === 'ARS' ? ' selected' : '') + '>ARS</option></select></div></div>'
-    + '<div class="frow c2"><div class="field"><label>TC aplicado <span class="muted">(si factura en otra moneda)</span></label><input id="fc-tc" placeholder="ej. 1450,50"></div>'
-    + '<div class="field"><label>Monto facturado</label><input id="fc-mt" value="' + (+r.monto).toFixed(2) + '"></div></div>',
-    async () => { const n = cobV('fc-n').trim(), f = cobV('fc-f'), fm = cobV('fc-m'), tc = cobNum(cobV('fc-tc')) || null, mt = cobNum(cobV('fc-mt'));
+  const r = COB.plan.find(x => x.id === rid); if (!r) return; const mon = r.moneda || 'USD', iva0 = cobIvaPct(r);
+  const fm0 = r.factura_moneda || mon, mt0 = r.factura_monto != null ? +r.factura_monto : +r.monto;
+  cobForm((r.factura_nro ? 'Factura · ' : 'Facturar · ') + (COB_TIPO[r.tipo] || r.tipo) + (r.descripcion ? ' · ' + r.descripcion : ''),
+    '<div class="muted" style="font-size:12.5px;margin-bottom:10px">A facturar según el plan: <b>' + cobM(r.monto, mon) + ' + IVA</b>' + (r.tc_criterio ? ' · criterio de TC: ' + esc(r.tc_criterio) : '') + ' · factura ' + esc(cobEntNom(r.entidad_id)) + '</div>'
+    + '<div class="frow c3"><div class="field"><label>N° de factura</label><input id="fc-n" placeholder="A-0001-00012345" value="' + esc(r.factura_nro || '') + '"></div>'
+    + '<div class="field"><label>Fecha de factura</label><input id="fc-f" type="date" value="' + (r.factura_fecha || hoyISO()) + '"></div>'
+    + '<div class="field"><label>Moneda de la factura</label><select id="fc-m"><option' + (fm0 === 'USD' ? ' selected' : '') + '>USD</option><option' + (fm0 === 'ARS' ? ' selected' : '') + '>ARS</option></select></div></div>'
+    + '<div class="frow c3"><div class="field"><label>TC al que se factura <span class="muted">(si es en otra moneda)</span></label><input id="fc-tc" placeholder="ej. 1450,50" value="' + (r.tc_aplicado ? String(+r.tc_aplicado).replace('.', ',') : '') + '"></div>'
+    + '<div class="field"><label>Monto neto facturado <span class="muted">(sin IVA)</span></label><input id="fc-mt" value="' + mt0.toFixed(2) + '"></div>'
+    + '<div class="field"><label>IVA</label><select id="fc-iva">' + [21, 22, 10.5, 0].map(v => '<option value="' + v + '"' + (v === iva0 ? ' selected' : '') + '>' + (v ? String(v).replace('.', ',') + ' %' : 'Exento / 0 %') + '</option>').join('') + '</select></div></div>'
+    + '<div class="muted" id="fc-tot" style="font-size:12.5px"></div>',
+    async () => { const n = cobV('fc-n').trim(), f = cobV('fc-f'), fm = cobV('fc-m'), tc = cobNum(cobV('fc-tc')) || null, mt = cobNum(cobV('fc-mt')), iva = +cobV('fc-iva');
       if (!n || !f || !(mt > 0)) { toast('Completá N°, fecha y monto'); return false; }
       if (fm !== mon && !tc) { toast('Facturás en ' + fm + ' un cobro en ' + mon + ': cargá el TC aplicado'); return false; }
-      const { error } = await sb.rpc('cobro_plan_facturar', { p_id: rid, p_nro: n, p_fecha: f, p_moneda: fm, p_monto: mt, p_tc: tc }); if (error) throw error; toast('Cobro facturado'); }, cobId);
+      const { error } = await sb.rpc('cobro_plan_facturar', { p_id: rid, p_nro: n, p_fecha: f, p_moneda: fm, p_monto: mt, p_tc: tc, p_iva_pct: iva }); if (error) throw error; toast('Factura guardada'); }, cobId);
+  const tot = () => { const mt = cobNum(cobV('fc-mt')), iva = +cobV('fc-iva'), fm = cobV('fc-m'); document.getElementById('fc-tot').innerHTML = 'Total de la factura con IVA: <b>' + cobM(mt * (1 + iva / 100), fm) + '</b> (IVA ' + cobM(mt * iva / 100, fm) + ')'; };
   // si factura en otra moneda con TC, propone el monto convertido
-  const upd = () => { const fm = cobV('fc-m'), tc = cobNum(cobV('fc-tc')); if (fm !== mon && tc) document.getElementById('fc-mt').value = (fm === 'ARS' ? r.monto * tc : r.monto / tc).toFixed(2); else if (fm === mon) document.getElementById('fc-mt').value = (+r.monto).toFixed(2); };
+  const upd = () => { const fm = cobV('fc-m'), tc = cobNum(cobV('fc-tc')); if (fm !== mon && tc) document.getElementById('fc-mt').value = (fm === 'ARS' ? r.monto * tc : r.monto / tc).toFixed(2); else if (fm === mon) document.getElementById('fc-mt').value = (+r.monto).toFixed(2); tot(); };
   ['fc-m','fc-tc'].forEach(x => document.getElementById(x).addEventListener('change', upd));
+  ['fc-mt','fc-iva'].forEach(x => document.getElementById(x).addEventListener('input', tot)); tot();
 }
-// Registrar el cobro de un cobro facturado: con el TC del día del cobro y la diferencia de cambio
-// (en pesos) contra el TC con que se facturó. Si lo cobrado cubre el cobro, lo marca cobrado.
-function cobFormCobrar(cobId, rid){
-  const r = COB.plan.find(x => x.id === rid); if (!r) return; const mon = r.moneda || 'USD', fm = r.factura_moneda || mon;
-  const falta = Math.max(0, (+r.monto) - cobroImputado(r));
-  const montoDef = fm === mon ? falta : (fm === 'ARS' && r.tc_aplicado ? falta * r.tc_aplicado : falta);
-  cobForm('Registrar cobro · ' + (COB_TIPO[r.tipo] || r.tipo) + (r.descripcion ? ' · ' + r.descripcion : ''),
-    '<div class="muted" style="font-size:12.5px;margin-bottom:10px">Factura ' + esc(r.factura_nro || '—') + ' · ' + cobM(r.factura_monto, fm) + (r.tc_aplicado ? ' · TC facturado ' + (+r.tc_aplicado).toLocaleString('es-AR') : '') + ' · falta cobrar ' + cobM(falta, mon) + '</div>'
-    + '<div class="frow c3"><div class="field"><label>Fecha</label><input id="cb-f" type="date" value="' + hoyISO() + '"></div>'
-    + '<div class="field"><label>Moneda</label><select id="cb-m"><option' + (fm === 'USD' ? ' selected' : '') + '>USD</option><option' + (fm === 'ARS' ? ' selected' : '') + '>ARS</option></select></div>'
-    + '<div class="field"><label>Monto cobrado</label><input id="cb-mt" value="' + montoDef.toFixed(2) + '"></div></div>'
-    + '<div class="frow c3"><div class="field"><label>TC del cobro <span class="muted">(si cobra en otra moneda)</span></label><input id="cb-tc" value="' + (r.tc_aplicado ? String(r.tc_aplicado).replace('.', ',') : '') + '"></div>'
-    + '<div class="field"><label>Medio</label><select id="cb-md">' + ['Transferencia','Cheque','Efectivo','Depósito','Otro'].map(x => '<option>' + x + '</option>').join('') + '</select></div>'
-    + '<div class="field"><label>Diferencia de cambio</label><div id="cb-dif" style="font-size:13px;padding:8px 0">—</div></div></div>'
-    + '<div class="field"><label>Observaciones</label><input id="cb-n" placeholder="N° de transferencia, banco…"></div>',
-    async () => { const pm = cobV('cb-m'), mt = cobNum(cobV('cb-mt')), tc = cobNum(cobV('cb-tc')) || null;
+// Registrar (o editar) un cobro: lo que entró al banco CON IVA, el IVA incluido, el TC del cobro y la
+// diferencia de cambio (en pesos, sobre el neto) contra el TC con que se facturó. Se imputa a un cobro
+// del plan; si lo cobrado (neto) cubre el cobro, lo marca cobrado.
+function cobFormCobro(cobId, rid, pago){
+  const c = COB.lista.find(x => x.id === cobId); if (!c) return;
+  const planC = cobPlanDe(cobId).filter(x => x.estado !== 'anulado');
+  const R = id => COB.plan.find(x => x.id === id) || null;
+  let r = R(rid); const monC = cobMon(c);
+  const def = rr => { if (!rr) return { pm: monC, mt: '', iva: '' };
+    const mon = rr.moneda || 'USD', fm = rr.factura_moneda || mon, ivp = cobIvaPct(rr);
+    const falta = Math.max(0, (+rr.monto) - cobroImputado(rr) + (pago && pago.cobro_plan_id === rr.id ? pagoEnMon(pago, mon) : 0));
+    const netoFm = fm === mon ? falta : (fm === 'ARS' && rr.tc_aplicado ? falta * rr.tc_aplicado : falta);
+    return { pm: fm, mt: (netoFm * (1 + ivp / 100)).toFixed(2), iva: (netoFm * ivp / 100).toFixed(2) }; };
+  const d0 = pago ? { pm: pago.moneda || monC, mt: (+pago.monto).toFixed(2), iva: (+pago.iva || 0).toFixed(2) } : def(r);
+  const info = rr => rr ? 'Factura ' + esc(rr.factura_nro || '—') + (rr.factura_monto != null ? ' · ' + cobM(rr.factura_monto, rr.factura_moneda || rr.moneda) + ' + IVA ' + String(cobIvaPct(rr)).replace('.', ',') + ' %' : '') + (rr.tc_aplicado ? ' · TC facturado ' + (+rr.tc_aplicado).toLocaleString('es-AR') : '') + ' · plan ' + cobM(rr.monto, rr.moneda) + ' sin IVA · ya cobrado ' + cobM(cobroImputado(rr) - (pago && pago.cobro_plan_id === rr.id ? pagoEnMon(pago, rr.moneda || 'USD') : 0), rr.moneda) : 'Sin imputar a un cobro del plan.';
+  cobForm((pago ? 'Editar pago' : 'Registrar cobro') + (r ? ' · ' + (COB_TIPO[r.tipo] || r.tipo) + (r.descripcion ? ' · ' + r.descripcion : '') : ''),
+    (planC.length ? '<div class="field"><label>Cobro del plan al que corresponde</label><select id="cb-r"><option value="">— sin imputar —</option>' + planC.map(x => '<option value="' + x.id + '"' + (r && x.id === r.id ? ' selected' : '') + '>' + esc((COB_TIPO[x.tipo] || x.tipo) + (x.descripcion ? ' · ' + x.descripcion : '')) + ' — ' + cobM(x.monto, x.moneda) + ' (' + COB_PLAN_EST[x.estado] + ')</option>').join('') + '</select></div>' : '')
+    + '<div class="muted" id="cb-info" style="font-size:12.5px;margin-bottom:10px">' + info(r) + '</div>'
+    + '<div class="frow c3"><div class="field"><label>Fecha de cobro</label><input id="cb-f" type="date" value="' + ((pago && pago.fecha) || hoyISO()) + '"></div>'
+    + '<div class="field"><label>Moneda</label><select id="cb-m"><option' + (d0.pm === 'USD' ? ' selected' : '') + '>USD</option><option' + (d0.pm === 'ARS' ? ' selected' : '') + '>ARS</option></select></div>'
+    + '<div class="field"><label>Monto cobrado <span class="muted">(con IVA, lo que entró)</span></label><input id="cb-mt" value="' + d0.mt + '"></div></div>'
+    + '<div class="frow c3"><div class="field"><label>IVA incluido</label><input id="cb-iva" value="' + d0.iva + '"></div>'
+    + '<div class="field"><label>TC del cobro <span class="muted">(si cobra en otra moneda)</span></label><input id="cb-tc" value="' + (pago && pago.tc_cobro ? String(+pago.tc_cobro).replace('.', ',') : (r && r.tc_aplicado ? String(+r.tc_aplicado).replace('.', ',') : '')) + '"></div>'
+    + '<div class="field"><label>Medio</label><select id="cb-md">' + ['Transferencia','Cheque','Efectivo','Depósito','Otro'].map(x => '<option' + (pago && pago.medio === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div></div>'
+    + '<div class="frow c2"><div class="field"><label>Neto (sin IVA)</label><div id="cb-neto" style="font-size:13px;padding:8px 0">—</div></div><div class="field"><label>Diferencia de cambio</label><div id="cb-dif" style="font-size:13px;padding:8px 0">—</div></div></div>'
+    + '<div class="field"><label>Observaciones</label><input id="cb-n" placeholder="N° de transferencia, banco…" value="' + esc((pago && pago.notas) || '') + '"></div>',
+    async () => { const pm = cobV('cb-m'), mt = cobNum(cobV('cb-mt')), iva = cobNum(cobV('cb-iva')), tc = cobNum(cobV('cb-tc')) || null;
       if (!(mt > 0)) { toast('Ingresá el monto'); return false; }
+      if (iva < 0 || iva >= mt) { toast('El IVA incluido tiene que ser menor que el monto cobrado'); return false; }
+      const mon = r ? (r.moneda || 'USD') : monC;
       if (pm !== mon && !tc) { toast('Cobrás en ' + pm + ' un cobro en ' + mon + ': cargá el TC del cobro'); return false; }
-      const dif = cobDifCambio(r, pm, mt, tc);
-      const { error } = await sb.from('pagos').insert({ cobranza_id: cobId, cobro_plan_id: rid, fecha: cobV('cb-f') || null, monto: mt, moneda: pm, tc_cobro: tc, dif_cambio: dif, medio: cobV('cb-md'), notas: cobV('cb-n').trim() || null });
+      const fila = { cobranza_id: cobId, cobro_plan_id: r ? r.id : null, fecha: cobV('cb-f') || null, monto: mt, iva: iva || null, moneda: pm, tc_cobro: tc,
+        dif_cambio: r ? cobDifCambio(r, pm, mt - iva, tc) : null, medio: cobV('cb-md'), notas: cobV('cb-n').trim() || null };
+      const { error } = pago ? await sb.from('pagos').update(fila).eq('id', pago.id) : await sb.from('pagos').insert(fila);
       if (error) throw error;
-      const cubierto = cobroImputado(r) + pagoEnMon({ monto: mt, moneda: pm, tc_cobro: tc }, mon);
-      if (r.estado === 'cobrado') toast('Pago registrado');
-      else if (cubierto >= (+r.monto) - 0.01) { const { error: e2 } = await sb.rpc('cobro_plan_marcar', { p_id: rid, p_estado: 'cobrado' }); if (e2) throw e2; toast('Cobro registrado: el cobro quedó cobrado'); }
-      else toast('Cobro parcial registrado (falta ' + cobM((+r.monto) - cubierto, mon) + ')'); }, cobId);
-  const upd = () => { const d = cobDifCambio(r, cobV('cb-m'), cobNum(cobV('cb-mt')), cobNum(cobV('cb-tc'))); document.getElementById('cb-dif').innerHTML = d == null ? '—' : '<b style="color:' + (d >= 0 ? '#4f8a53' : '#b0584f') + '">' + cobM(d, 'ARS') + '</b>'; };
-  ['cb-m','cb-mt','cb-tc'].forEach(x => document.getElementById(x).addEventListener('input', upd)); upd();
+      if (r) { const otros = COB.pagos.filter(x => x.cobro_plan_id === r.id && (!pago || x.id !== pago.id)).reduce((s, x) => s + pagoEnMon(x, mon), 0);
+        const cubierto = otros + pagoEnMon(fila, mon);
+        if (r.estado !== 'cobrado' && cubierto >= (+r.monto) - 0.01) { const { error: e2 } = await sb.rpc('cobro_plan_marcar', { p_id: r.id, p_estado: 'cobrado' }); if (e2) throw e2; toast('Cobro registrado: el cobro quedó cobrado'); return; }
+        if (r.estado !== 'cobrado') { toast('Cobro parcial registrado (falta ' + cobM((+r.monto) - cubierto, mon) + ' sin IVA)'); return; } }
+      toast(pago ? 'Pago actualizado' : 'Pago registrado'); }, cobId);
+  const upd = () => { const mt = cobNum(cobV('cb-mt')), iva = cobNum(cobV('cb-iva')), pm = cobV('cb-m');
+    document.getElementById('cb-neto').innerHTML = mt ? '<b>' + cobM(mt - iva, pm) + '</b>' : '—';
+    const d = r ? cobDifCambio(r, pm, mt - iva, cobNum(cobV('cb-tc'))) : null; document.getElementById('cb-dif').innerHTML = d == null ? '—' : '<b style="color:' + (d >= 0 ? '#4f8a53' : '#b0584f') + '">' + cobM(d, 'ARS') + '</b>'; };
+  // el IVA se recalcula con el % de la factura al cambiar el monto (se puede corregir a mano)
+  document.getElementById('cb-mt').addEventListener('input', () => { const ivp = cobIvaPct(r), mt = cobNum(cobV('cb-mt')); document.getElementById('cb-iva').value = (mt - mt / (1 + ivp / 100)).toFixed(2); upd(); });
+  ['cb-m','cb-iva','cb-tc'].forEach(x => document.getElementById(x).addEventListener('input', upd));
+  const sel = document.getElementById('cb-r'); if (sel) sel.addEventListener('change', () => { r = R(sel.value); document.getElementById('cb-info').innerHTML = info(r);
+    if (!pago) { const d = def(r); document.getElementById('cb-m').value = d.pm; document.getElementById('cb-mt').value = d.mt; document.getElementById('cb-iva').value = d.iva; } upd(); });
+  upd();
 }
 // Diferencia de cambio en pesos: cobro en ARS de un cobro en USD facturado a TC t1 y cobrado a TC t2
 // → USD cubiertos × (t2 − t1). Positiva = ganancia. Sin TC de factura no se calcula.
@@ -1950,6 +1981,7 @@ const cobNum = s => { s = String(s || '').trim().replace(/\s/g, '');
   if (/^-?\d+\.\d{1,2}$/.test(s)) return parseFloat(s) || 0;
   return parseFloat(s.replace(/\./g, '')) || 0; };
 function cobFormPago(id){
+  if (cobPlanDe(id).length) { cobFormCobro(id, ''); return; }
   cobForm('Registrar pago', '<div class="frow c3"><div class="field"><label>Fecha</label><input id="pg-f" type="date" value="' + hoyISO() + '"></div>'
     + '<div class="field"><label>Monto</label><input id="pg-m" placeholder="0"></div><div class="field"><label>Medio</label><select id="pg-md">'
     + ['Transferencia','Cheque','Efectivo','Depósito','Otro'].map(x => '<option>' + x + '</option>').join('') + '</select></div></div>'
@@ -2016,6 +2048,8 @@ function cobGuia(){
       + '<li><b>Editar datos</b>: N° y fecha de la factura del ERP (la fecha alimenta el ageing), razón social y CUIT.</li>'
       + '<li>Cada cobro del plan avanza: <b>Pendiente → Certificado · a facturar</b> (lo marca Comercial cuando se cumple el hito, y llega aviso por mail y Teams) <b>→ Facturado → Cobrado</b>.</li>'
       + '<li><b>Facturar</b> (en el detalle, sobre cada cobro): N°, fecha, moneda, monto y <b>TC aplicado</b> si se factura en otra moneda. El vencimiento es la fecha de factura más los días de la condición.</li>'
+      + '<li><b>IVA:</b> los montos del plan y de la cobranza son <b>sin IVA</b>. La factura guarda el neto y el % de IVA; el cobro se carga como entró al banco (con IVA) y se separa el IVA incluido. Lo cobrado contra el plan y los indicadores usan el neto.</li>'
+      + '<li>Cada pago se puede <b>Editar</b> (monto, IVA, TC, a qué cobro del plan corresponde) o Quitar.</li>'
       + '<li>Los indicadores suman los <b>pagos registrados</b>, no el estado: un cobro se marca Cobrado registrando el cobro (no a mano). La corrección manual de estado solo permite volver a Pendiente o Anular.</li>'
       + '<li><b>Registrar cobro</b> (sobre un cobro facturado): fecha, monto, moneda y <b>TC del cobro</b>; la <b>diferencia de cambio</b> en pesos (USD cubiertos × (TC cobro − TC factura)) se calcula y se guarda. Si lo cobrado cubre el cobro, queda Cobrado.</li>'
       + '<li>Avisos automáticos por mail y Teams: venta nueva para cobrar, cobro certificado (a facturar), cobro próximo (7 días antes) y plan renegociado por Comercial.</li>'
