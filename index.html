@@ -1627,7 +1627,7 @@ const COB_UN_LBL = { rental:'Rental', ventas:'Ventas', ambas:'Ambas' };
 const COB_GST = { reclamo:'Reclamo', factura_enviada:'Factura enviada', mail_proveedores:'Mail a pago a proveedores', promesa_pago:'Promesa de pago', nota:'Nota', otro:'Otro' };
 const COB_PLAN_EST = { pendiente:'Pendiente', facturado:'Facturado', cobrado:'Cobrado', anulado:'Anulado' };
 const COB_PLAN_BADGE = { pendiente:'b-ambar', facturado:'b-azul', cobrado:'b-verde', anulado:'b-gris' };
-const COB_TIPO = { anticipo:'Anticipo', certificacion:'Certificación', hito:'Hito', saldo:'Saldo' };
+const COB_TIPO = { anticipo:'Anticipo', certificacion:'Certificación', hito:'Hito', movilizacion:'Movilización', saldo:'Saldo' };
 const COB_TRAMOS = [ {key:'aldia',lbl:'Al día',min:-99999,max:0}, {key:'t1_30',lbl:'1-30',min:1,max:30}, {key:'t31_60',lbl:'31-60',min:31,max:60},
   {key:'t61_90',lbl:'61-90',min:61,max:90}, {key:'t90mas',lbl:'+90',min:91,max:99999} ];
 
@@ -1791,7 +1791,10 @@ function cobAbrir(id){
   const planHtml = pl.length
     ? pl.map(r => cobLinea('<b>' + esc(COB_TIPO[r.tipo] || r.tipo) + '</b>' + (r.descripcion ? ' · ' + esc(r.descripcion) : '') + ' — ' + (+r.porcentaje).toLocaleString('es-AR', { maximumFractionDigits:2 }) + ' %'
           + '<br><span class="muted">' + fmtFecha(r.fecha_estimada) + ' · ' + (r.condicion === 'contado' ? 'contado' : 'a ' + r.dias + ' días de factura') + ' · factura ' + esc(cobEntNom(r.entidad_id))
-          + (r.tc_criterio ? ' · TC: ' + esc(r.tc_criterio) : '') + (r.garantia ? ' · garantía: ' + esc(r.garantia) : '') + '</span>',
+          + (r.tc_criterio ? ' · TC: ' + esc(r.tc_criterio) : '') + (r.garantia ? ' · garantía: ' + esc(r.garantia) : '') + '</span>'
+          // contratos por hitos: composición del cobro (bruto directo / indirecto menos el anticipo que descuenta)
+          + (r.bruto != null ? '<br><span class="muted">bruto ' + cobM(r.bruto, m) + (r.bruto_directo || r.bruto_indirecto ? ' (directo ' + cobM(r.bruto_directo || 0, m) + ' + indirecto ' + cobM(r.bruto_indirecto || 0, m) + ')' : '')
+             + ' − anticipo ' + cobM(r.descuento_anticipo || 0, m) + '</span>' : ''),
         '<b>' + cobM(r.monto, m) + '</b>',
         ed ? '<select data-planest="' + r.id + '" style="padding:4px 6px;border:1px solid var(--line-strong);border-radius:7px;font-size:12px">' + Object.entries(COB_PLAN_EST).map(([k, l]) => '<option value="' + k + '"' + (k === r.estado ? ' selected' : '') + '>' + l + '</option>').join('') + '</select>'
            : '<span class="badge ' + COB_PLAN_BADGE[r.estado] + '">' + COB_PLAN_EST[r.estado] + '</span>')).join('')
@@ -1906,6 +1909,7 @@ function cobGuia(){
     + guiaSec('De dónde salen los datos', '<ul>'
       + '<li>La cobranza la crea <b>Comercial</b> sola, cuando gana una OE. No se cargan cobranzas a mano.</li>'
       + '<li>En las ventas, Comercial está obligado a cargar el <b>plan de cobro</b> antes de ganar: una fila por cobro (anticipo, certificaciones, hitos, saldo) con %, monto, fecha estimada, condición (contado o N días de factura), criterio de tipo de cambio, garantía y <b>entidad que factura</b>.</li>'
+      + '<li>En los <b>contratos por hitos</b> (ej. Vicuña), cada cobro muestra su composición: bruto de costos directos e indirectos menos el anticipo que descuenta esa certificación. La movilización aparece como cobros propios (subhitos), y un hito puede venir en tramos (avance parcial o regla de crédito).</li>'
       + '<li>Lo que carga Comercial (monto, moneda y plan) <b>no se edita acá</b>. Si lo acordado con el cliente cambió, lo actualiza Comercial en la OE: le pide motivo y queda registrado.</li></ul>')
     + guiaSec('Qué se hace acá', '<ol>'
       + '<li><b>Editar datos</b>: N° y fecha de la factura del ERP (la fecha alimenta el ageing), razón social y CUIT.</li>'
