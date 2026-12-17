@@ -245,6 +245,7 @@ table.grid td.acc{overflow:visible!important;}   /* con ancho fijo, los botones 
       <button class="navbtn active" type="button" data-vista="sol"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 2.5h9l3 3v16h-12z"/><path d="M9 8h6M9 12h6M9 16h4"/></svg><span>Compras ↔ Finanzas</span></button>
       <button class="navbtn" type="button" data-vista="cuy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4.5h11a3 3 0 0 1 3 3v13H7a3 3 0 0 1-3-3z"/><path d="M4 17.5a3 3 0 0 1 3-3h11"/><path d="M8 8.5h6M8 11.5h4"/></svg><span>Contabilidad UY</span></button>
       <button class="navbtn" type="button" data-vista="cob"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M7 9.5v5M17 9.5v5"/></svg><span>Cobranzas</span></button>
+      <button class="navbtn" type="button" data-vista="flu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 17l5-5 4 4 8-8"/><path d="M14 8h6v6"/><path d="M3 21h18"/></svg><span>Flujo de fondos</span></button>
       <button class="navbtn" type="button" data-vista="tar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M3.5 6l1.5 1.5L7.5 5M3.5 12l1.5 1.5L7.5 11M3.5 18l1.5 1.5L7.5 17"/></svg><span>Tareas asignadas</span></button>
     </nav>
     <div class="sp"></div>
@@ -331,15 +332,17 @@ function vistaSinSector(perfil){
 // Permisos por sección (pantalla Usuarios del portal → perfiles_sector.permisos, SECCIONES.adminfin de portal/admin.html).
 // Mismo criterio que el portal y que public.adminfin_puede_ver / _editar: dirección = todo; sin listas guardadas = ve
 // todo salvo "tareas_todas" y edita según el cargo (Solo visión no edita, "editor" solo lo tildado).
-const ADMINFIN_SECCIONES = ['solicitudes', 'cuy', 'cobranzas', 'tareas', 'tareas_todas'];
-const VISTA_SECCION = { sol:'solicitudes', cuy:'cuy', cob:'cobranzas', tar:'tareas' };
+const ADMINFIN_SECCIONES = ['solicitudes', 'cuy', 'cobranzas', 'flujo', 'tareas', 'tareas_todas'];
+// Secciones que no se dan por defecto (sin listas guardadas): se tildan a mano en el portal.
+const ADMINFIN_SENSIBLES = ['tareas_todas', 'flujo'];
+const VISTA_SECCION = { sol:'solicitudes', cuy:'cuy', cob:'cobranzas', flu:'flujo', tar:'tareas' };
 const PERM = { ver:new Set(), editar:new Set() };
 function permisosAdminfin(perfil, fila){
   if (perfil.es_direccion) { ADMINFIN_SECCIONES.forEach(x => { PERM.ver.add(x); PERM.editar.add(x); }); return; }
   const pm = (fila && fila.permisos) || {}, cargo = String((fila && fila.cargo) || '').toLowerCase();
-  const ver = Array.isArray(pm.ver) ? pm.ver : ADMINFIN_SECCIONES.filter(x => x !== 'tareas_todas');
+  const ver = Array.isArray(pm.ver) ? pm.ver : ADMINFIN_SECCIONES.filter(x => !ADMINFIN_SENSIBLES.includes(x));
   const soloVer = ['lector','lectura'].includes(cargo);
-  const editar = soloVer ? [] : Array.isArray(pm.editar) ? pm.editar : (cargo === 'editor' ? [] : ADMINFIN_SECCIONES.filter(x => x !== 'tareas_todas'));
+  const editar = soloVer ? [] : Array.isArray(pm.editar) ? pm.editar : (cargo === 'editor' ? [] : ADMINFIN_SECCIONES.filter(x => !ADMINFIN_SENSIBLES.includes(x)));
   ver.forEach(x => PERM.ver.add(x)); editar.filter(x => PERM.ver.has(x)).forEach(x => PERM.editar.add(x));
 }
 const puedeVerVista = v => PERM.ver.has(VISTA_SECCION[v]);
@@ -350,9 +353,9 @@ function vistaApp(perfil, cargo, fila){
   SP.uid = perfil.id; SP.yo = perfil.email || '';
   // solo las solapas habilitadas en el portal
   document.querySelectorAll('#nav .navbtn').forEach(b => { b.hidden = !puedeVerVista(b.dataset.vista); });
-  const pedida = location.hash === '#contabilidad-uy' ? 'cuy' : location.hash === '#cobranzas' ? 'cob' : location.hash === '#tareas' || location.hash === '#impuestos' ? 'tar' : 'sol';
+  const pedida = location.hash === '#contabilidad-uy' ? 'cuy' : location.hash === '#cobranzas' ? 'cob' : location.hash === '#flujo' ? 'flu' : location.hash === '#tareas' || location.hash === '#impuestos' ? 'tar' : 'sol';
   if (location.hash === '#impuestos') { TAR.modo = 'lista'; TAR.cat = 'imp'; }   // enlace viejo a la solapa Impuestos
-  const v = puedeVerVista(pedida) ? pedida : ['sol', 'cuy', 'cob', 'tar'].find(puedeVerVista);
+  const v = puedeVerVista(pedida) ? pedida : ['sol', 'cuy', 'cob', 'flu', 'tar'].find(puedeVerVista);
   if (!v) { pantallaAcceso('Tu usuario (<b>' + esc(perfil.nombre || perfil.email) + '</b>) tiene acceso a Administración y Finanzas pero ninguna sección habilitada.<br><span style="font-size:12px;color:var(--muted)">Pedile a dirección que te tilde las secciones en la pantalla de Usuarios del portal.</span>', 'Cerrar sesión', salir); return; }
   irVista(v);
   if (PERM.ver.has('solicitudes')) spCargar();
@@ -364,16 +367,18 @@ const VISTAS = {
   sol: { titulo:'Compras ↔ Finanzas', sub:'Pedidos de pago, facturas sin OC e informes de Tango, compartidos con la app de Compras', hash:'' },
   cob: { titulo:'Cobranzas', sub:'Ventas ganadas por Comercial: factura, plan de cobro, pagos, gestiones y proyección de cobros', hash:'#cobranzas' },
   cuy: { titulo:'Contabilidad UY', sub:'Facturas (CFE) recibidas por Avance Oriental SAS · RUT 220754030013 · montos en pesos uruguayos', hash:'#contabilidad-uy' },
+  flu: { titulo:'Flujo de fondos', sub:'Bancos en pesos (conciliaciones de 03. BANCOS) más los cobros del plan de ventas: saldo día por día, falta de caja y escenarios', hash:'#flujo' },
   tar: { titulo:'Tareas asignadas', sub:'Tareas fijas (todos los meses) y puntuales: quién asigna a quién, vencimientos, adjuntos y comentarios', hash:'#tareas' },
 };
 function irVista(v){
-  VISTA = VISTAS[v] && puedeVerVista(v) ? v : (['sol', 'cuy', 'cob', 'tar'].find(puedeVerVista) || 'sol');
+  VISTA = VISTAS[v] && puedeVerVista(v) ? v : (['sol', 'cuy', 'cob', 'flu', 'tar'].find(puedeVerVista) || 'sol');
   SP.editar = PERM.editar.has(VISTA_SECCION[VISTA]);   // editar según el tilde de la sección en el portal
   document.querySelectorAll('#nav .navbtn').forEach(b => b.classList.toggle('active', b.dataset.vista === VISTA));
   document.getElementById('pageTitle').textContent = VISTAS[VISTA].titulo;
   document.getElementById('pageSub').textContent = VISTAS[VISTA].sub;
   try { history.replaceState(null, '', location.pathname + location.search + VISTAS[VISTA].hash); } catch(e) {}
   if (VISTA === 'tar') { if (!TAR.cargado) { document.getElementById('topActions').innerHTML = ''; $main.innerHTML = '<div class="empty">Cargando…</div>'; tarCargar(); } else tarRender(); return; }
+  if (VISTA === 'flu') { fluRender(); return; }
   if (VISTA === 'cob') { if (!COB.cargado) { document.getElementById('topActions').innerHTML = ''; $main.innerHTML = '<div class="empty">Cargando…</div>'; cobCargar(); } else cobRender(); return; }
   if (VISTA === 'cuy' && !CUY.cargado) { document.getElementById('topActions').innerHTML = ''; $main.innerHTML = '<div class="empty">Cargando…</div>'; cuyCargar(); return; }
   spRender();
@@ -5962,6 +5967,471 @@ async function iniciar(){
 }
 
 iniciar();
+
+/* =====================================================================================
+   FLUJO DE FONDOS (sección 'flujo', apagada por defecto)
+   Reemplaza los artifacts de Alexis «Cuánta plata se necesita» y «Escenarios de flujo».
+   · Base: las conciliaciones de 03. BANCOS (SharePoint, Edge Function flujo-bancos, o Excel
+     subidos a mano). De cada banco: el saldo de la fila HOY y los movimientos PROYECTADOS
+     (después de HOY). Efecto de cada movimiento = variación del «Saldo Final» (MONTO menos
+     impuestos bancarios). Se excluyen las E- (transferencias entre cuentas, FCI, plazo fijo):
+     se compensan entre bancos. Lo proyectado con fecha pasada se cuenta hoy.
+   · Bancos en pesos: los de USD y Uruguay se muestran aparte y no suman al saldo.
+   · Ventas: los cobros pendientes del plan de cobro (Cobranzas), con IVA, en pesos al TC
+     del flujo, REEMPLAZAN a los cobros proyectados del Excel del mismo proyecto o cliente.
+   · Correcciones por movimiento (fecha, importe, excluir) que siguen valiendo en las
+     próximas lecturas, y hasta 3 escenarios compartidos.
+   SQL: sql/2026-12-18_flujo_fondos.sql
+   ===================================================================================== */
+const FLU = { cargado:false, err:'', tab:'tablero', foto:null, movs:[], ajustes:{}, esc:[], cfg:{ tc_usd:'1650' },
+  plan:[], cobs:{}, pagosPlan:[], planOk:false, horiz:3, escAct:0, fil:{ q:'', banco:'', letra:'', solo:'' }, prog:'' };
+const FLU_TABS = [['tablero','Tablero'], ['esc','Escenarios'], ['movs','Movimientos'], ['ayuda','Instructivo']];
+const FLU_CATS = { A:'Cobranzas', B:'Cobranzas proyectadas', C:'Parva Domus', D:'Préstamos', G:'Pago a proveedores', H:'Proveedores proyectados',
+  I:'Proveedores sin OC', J:'Sueldos', K:'Cargas sociales', L:'IIBB', M:'IVA', N:'Ganancias', O:'Bienes personales', P:'Seguro UOM',
+  R:'Gastos bancarios', S:'Impuesto de sellos', T:'Sobregiro (intereses)', U:'Impuestos varios', V:'Retiro honorarios', W:'Devolución de préstamos', X:'Ventas (plan de cobro)' };
+const FLU_DIFERIBLES = ['G','H','I','J','K','L','N','R','W'];
+const FLU_COL = ['#8d9aa3', '#0e7c86', '#c2791c', '#6b4fbb'];
+
+// ---- fechas como días desde hoy (UTC, sin husos) ----
+const fluMs = iso => Date.UTC(+iso.slice(0,4), +iso.slice(5,7) - 1, +iso.slice(8,10));
+const fluIso = ms => new Date(ms).toISOString().slice(0,10);
+const fluDia = (iso, hoy) => Math.round((fluMs(iso) - fluMs(hoy)) / 864e5);
+const fluMasDias = (iso, n) => fluIso(fluMs(iso) + n * 864e5);
+const fluFinMes = (iso, k) => { const t = new Date(Date.UTC(+iso.slice(0,4), +iso.slice(5,7) - 1 + k + 1, 0)); return t.toISOString().slice(0,10); };
+const fluAddMeses = (iso, k) => { const y = +iso.slice(0,4), m = +iso.slice(5,7) - 1, d = +iso.slice(8,10); const t = new Date(Date.UTC(y, m + k, 1));
+  t.setUTCDate(Math.min(d, new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate())); return t.toISOString().slice(0,10); };
+const fluM = v => (v < 0 ? '−' : '') + '$ ' + (Math.abs(v) / 1e6).toLocaleString('es-AR', { minimumFractionDigits:1, maximumFractionDigits:1 }) + ' M';
+const fluD = iso => iso ? iso.slice(8,10) + '/' + iso.slice(5,7) + '/' + iso.slice(2,4) : '—';
+const fluNorm = s => String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, '').toUpperCase();
+const fluDigitos = s => String(s || '').replace(/\D/g, '');
+function fluHash(s){ let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
+
+async function fluSelFoto(foto){ let out = [];
+  for (let i = 0; i < 100; i++) { const { data, error } = await sb.from('flujo_movs').select('*').eq('foto_id', foto).range(i * 1000, i * 1000 + 999).order('id');
+    if (error) throw error; out = out.concat(data || []); if (!data || data.length < 1000) break; }
+  return out; }
+
+async function fluCargar(){
+  try {
+    const { data: fotos, error } = await sb.from('flujo_fotos').select('*').order('id', { ascending:false }).limit(1);
+    if (error) throw error;
+    FLU.foto = (fotos && fotos[0]) || null;
+    FLU.movs = FLU.foto ? await fluSelFoto(FLU.foto.id) : [];
+    const [aj, es, cf] = await Promise.all([selTodo('flujo_ajustes', '*'), selTodo('flujo_escenarios', '*', 'id'), selTodo('flujo_config', '*')]);
+    FLU.ajustes = Object.fromEntries(aj.map(a => [a.clave, a]));
+    FLU.cfg = Object.assign({ tc_usd:'1650' }, Object.fromEntries(cf.map(x => [x.clave, x.valor])));
+    FLU.esc = [1, 2, 3].map(i => { const e = es.find(x => x.id === i); return fluEscNormal(e ? Object.assign({ nombre: e.nombre }, e.config) : { nombre: 'Escenario ' + 'ABC'[i - 1], on: i === 1 }); });
+    FLU.err = '';
+  } catch (e) { FLU.err = e.message || String(e); }
+  // plan de cobro de ventas (si la persona ve Cobranzas)
+  try {
+    const [plan, cobs, pagos] = await Promise.all([selTodo('cobro_plan', '*', 'orden'), selTodo('cobranzas', 'id,ref,cuit,razon_social,moneda,unidad_negocio'), selTodo('pagos', '*', 'fecha')]);
+    FLU.plan = plan; FLU.cobs = Object.fromEntries(cobs.map(c => [c.id, c])); FLU.pagosPlan = pagos.filter(p => p.cobro_plan_id); FLU.planOk = true;
+  } catch (e) { FLU.planOk = false; FLU.plan = []; }
+  FLU.cargado = true;
+  if (VISTA === 'flu') fluRender();
+}
+function fluEscNormal(e){
+  return { nombre: e.nombre || 'Escenario', on: e.on !== false,
+    rule: Object.assign({ cats: { G:1, H:1, I:1 }, desde: '', hasta: '', dias: 0 }, e.rule || {}),
+    ov: e.ov || {}, cheq: Object.assign({ sel: {}, fecha: '', tasa: 30 }, e.cheq || {}),
+    loan: Object.assign({ monto: 0, fecha: '', tna: 0, cuotas: 6, tipo: 'f', gastos: 0 }, e.loan || {}) };
+}
+
+// ---------------------------------------------------------------------------------
+// Lectura de una conciliación (Excel) → { banco, moneda, saldo_hoy, fecha_hoy, movs[] }
+// ---------------------------------------------------------------------------------
+function fluFechaCelda(v){
+  if (v == null || v === '') return null;
+  if (typeof v === 'number' && v > 20000 && v < 80000) return fluIso(Math.round((v - 25569) * 864e5));
+  const s = String(v).trim(); let m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
+  if (m) { const y = m[3].length === 2 ? '20' + m[3] : m[3]; return y + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0'); }
+  m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[0] : null;
+}
+const fluNum = v => typeof v === 'number' ? v : (v == null || v === '' ? null : (isNaN(+String(v).replace(',', '.')) ? null : +String(v).replace(',', '.')));
+function fluLeerExcel(buf, nombreArchivo){
+  if (!window.XLSX) throw new Error('No cargó la librería de Excel');
+  const banco = ((String(nombreArchivo).match(/Banco\s*-\s*(.+?)\s*-\s*\d{4}/i) || [])[1] || String(nombreArchivo).replace(/\.xlsx?$/i, '')).trim().toUpperCase();
+  const moneda = /USD/.test(banco) ? 'USD' : /\bUY\b/.test(banco) ? 'UY' : 'ARS';
+  // la hoja del banco: la que tiene encabezado (VTO y MONTO) y la fila HOY (en la columna A o en la columna «HOY»)
+  const libro = XLSX.read(buf, { type:'array', bookSheets:true });
+  let hoja = null, hdr = -1, H = null, rows = null, iHoy = -1;
+  for (const n of libro.SheetNames) {
+    const w0 = XLSX.read(buf, { type:'array', sheets:[n], sheetRows:6 });
+    const r0 = XLSX.utils.sheet_to_json(w0.Sheets[n], { header:1, raw:true, defval:null });
+    const hi = r0.findIndex(r => r && r.some(c => fluNorm(c) === 'MONTO') && r.some(c => fluNorm(c) === 'VTO'));
+    if (hi < 0) continue;
+    const Hn = r0[hi].map(fluNorm), cHoy = Hn.indexOf('HOY');
+    const w = XLSX.read(buf, { type:'array', sheets:[n], dense:true });
+    const rr = XLSX.utils.sheet_to_json(w.Sheets[n], { header:1, raw:true, defval:null });
+    const esHoy = v => String(v == null ? '' : v).trim().toUpperCase() === 'HOY';
+    const ih = rr.findIndex((r, k) => k > hi && r && (esHoy(r[0]) || (cHoy >= 0 && esHoy(r[cHoy]))));
+    if (ih >= 0) { hoja = n; hdr = hi; H = Hn; rows = rr; iHoy = ih; break; }
+  }
+  if (!hoja) throw new Error(nombreArchivo + ': no encontré la hoja con las columnas VTO y MONTO y la fila HOY');
+  const col = (...ns) => { for (const n of ns) { const k = H.indexOf(n); if (k >= 0) return k; } return -1; };
+  const C = { emi: col('EMISION'), vto: col('VTO'), num: col('NUMERO'), cod: col('COD'), nom: col('PROVEEDOR'), cuit: col('COND.'),
+    cat: col('MOVIMIENTOBANCARIO', 'CUENTACONTABLE'), ifcc: col('IF/CC'), ocpe: col('OC/PE', 'PEDIDO'), det: col('DETALLE'),
+    acc: col('ACCION'), monto: col('MONTO'), saldo: col('SALDOFINAL', 'SALDO') };
+  const g = (r, k) => k >= 0 ? r[k] : null;
+  const saldoHoy = fluNum(g(rows[iHoy], C.saldo)) || 0;
+  const out = []; let prev = saldoHoy;
+  for (let i = iHoy + 1; i < rows.length; i++) {
+    const r = rows[i]; if (!r) continue;
+    const fecha = fluFechaCelda(g(r, C.vto)); const monto = fluNum(g(r, C.monto)); const saldo = fluNum(g(r, C.saldo));
+    if (!fecha || (monto == null && saldo == null)) continue;
+    const efecto = saldo != null ? saldo - prev : monto; if (saldo != null) prev = saldo;
+    if (!efecto || Math.abs(efecto) < 0.5) continue;
+    const cat = String(g(r, C.cat) || '').trim(), letra = /^[A-Z]\s*-/.test(cat) ? cat[0] : '';
+    const numero = String(g(r, C.num) == null ? '' : g(r, C.num)).trim(), detalle = String(g(r, C.det) || '').trim();
+    out.push({ banco, moneda, fila: i + 1, fecha, emision: fluFechaCelda(g(r, C.emi)), numero, cod: String(g(r, C.cod) || '').trim(),
+      nombre: String(g(r, C.nom) || '').replace(/^#N\/A$/, '').trim(), cuit: String(g(r, C.cuit) || '').replace(/^#N\/A$/, '').trim(),
+      categoria: cat, letra, if_cc: String(g(r, C.ifcc) == null ? '' : g(r, C.ifcc)).trim(), oc_pe: String(g(r, C.ocpe) == null ? '' : g(r, C.ocpe)).trim(),
+      detalle, accion: String(g(r, C.acc) || '').trim(), monto: monto == null ? null : Math.round(monto * 100) / 100, efecto: Math.round(efecto * 100) / 100,
+      cheque: (monto || 0) > 0 && /^\d{3,}$/.test(numero) && (letra === 'A' || letra === 'B'),
+      clave: fluHash([banco, g(r, C.emi), numero, g(r, C.cod), detalle, monto].join('|')) });
+  }
+  return { banco, moneda, hoja, saldo_hoy: Math.round(saldoHoy * 100) / 100, fecha_hoy: fluFechaCelda(g(rows[iHoy], C.vto)), movs: out };
+}
+
+// Lee todas las conciliaciones (de SharePoint o de archivos subidos) y guarda una foto nueva.
+async function fluImportar(fuentes){
+  const bancos = [], movs = [], errores = [];
+  for (const f of fuentes) {
+    try { FLU.prog = 'Leyendo ' + f.nombre + '…'; fluProg();
+      const buf = await f.leer(); const x = fluLeerExcel(new Uint8Array(buf), f.nombre);
+      bancos.push({ banco: x.banco, moneda: x.moneda, archivo: f.nombre, hoja: x.hoja, modificado: f.modificado || null, por: f.por || null, saldo_hoy: x.saldo_hoy, fecha_hoy: x.fecha_hoy, filas: x.movs.length });
+      movs.push(...x.movs);
+    } catch (e) { errores.push(f.nombre + ': ' + (e.message || e)); }
+  }
+  if (!bancos.length) throw new Error('No se pudo leer ninguna conciliación.\n' + errores.join('\n'));
+  FLU.prog = 'Guardando ' + movs.length + ' movimientos…'; fluProg();
+  const { data: foto, error } = await sb.from('flujo_fotos').insert({ hoy: hoyISO(), bancos, creado_por: SP.yo || null, nota: errores.length ? 'No se pudieron leer: ' + errores.join(' | ') : null }).select().single();
+  if (error) throw error;
+  for (let i = 0; i < movs.length; i += 500) {
+    const { error: e2 } = await sb.from('flujo_movs').insert(movs.slice(i, i + 500).map(m => Object.assign({ foto_id: foto.id }, m)));
+    if (e2) { await sb.from('flujo_fotos').delete().eq('id', foto.id); throw e2; }
+  }
+  FLU.prog = '';
+  return { bancos: bancos.length, movs: movs.length, errores };
+}
+async function fluDesdeSharePoint(){
+  const { data } = await sb.auth.getSession(); const tok = data && data.session && data.session.access_token;
+  const base = CONFIG.SUPABASE_URL + '/functions/v1/flujo-bancos', H = { Authorization: 'Bearer ' + tok, apikey: CONFIG.SUPABASE_ANON_KEY };
+  const r = await fetch(base + '?accion=lista', { headers: H }); const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ('SharePoint ' + r.status));
+  return fluImportar(j.archivos.map(a => ({ nombre: a.nombre, modificado: a.modificado, por: a.por,
+    leer: async () => { const x = await fetch(base + '?accion=archivo&id=' + encodeURIComponent(a.id), { headers: H }); if (!x.ok) { const e = await x.json().catch(() => ({})); throw new Error(e.error || ('descarga ' + x.status)); } return x.arrayBuffer(); } })));
+}
+function fluProg(){ const el = document.getElementById('flu-prog'); if (el) el.textContent = FLU.prog; }
+
+// ---------------------------------------------------------------------------------
+// Armado del flujo: movimientos del Excel + correcciones + cobros del plan de ventas
+// ---------------------------------------------------------------------------------
+function fluHoy(){ return (FLU.foto && FLU.foto.hoy) || hoyISO(); }
+function fluPlanEventos(){
+  const hoy = fluHoy(), tc = cobNum(FLU.cfg.tc_usd) || 0, out = [];
+  for (const r of FLU.plan) {
+    if (!['pendiente', 'certificado', 'facturado'].includes(r.estado)) continue;
+    const c = FLU.cobs[r.cobranza_id]; if (!c) continue;
+    const mon = r.moneda || 'USD';
+    const imput = FLU.pagosPlan.filter(p => p.cobro_plan_id === r.id).reduce((s, p) => s + pagoEnMon(p, mon), 0);
+    const falta = Math.max(0, (+r.monto) - imput); if (falta < 0.01) continue;
+    const ivaP = r.factura_iva_pct != null ? +r.factura_iva_pct : (String(r.entidad_id || '').startsWith('ar_') ? 21 : 0);
+    const conIva = falta * (1 + ivaP / 100), ars = mon === 'ARS' ? conIva : conIva * tc;
+    const fecha = (r.estado === 'facturado' && r.factura_fecha) ? (cobroVence(r) || r.fecha_estimada) : r.fecha_estimada;
+    const ar = String(r.entidad_id || '').startsWith('ar_');
+    out.push({ clave: 'plan:' + r.id, plan: true, enPesos: ar, banco: 'VENTAS (PLAN)', moneda: 'ARS', fecha: fecha || hoy, letra: 'X', categoria: 'X-Ventas (plan de cobro)',
+      nombre: c.razon_social || c.ref, cuit: c.cuit || '', detalle: (c.ref || '') + ' · ' + (COB_TIPO[r.tipo] || r.tipo) + (r.descripcion ? ' ' + r.descripcion : '') + ' · ' + (mon === 'ARS' ? '' : 'USD ' + fmtNum(conIva) + ' con IVA') + (COB_PLAN_EST[r.estado] ? ' · ' + COB_PLAN_EST[r.estado].toLowerCase() : ''),
+      efecto: Math.round(ars * 100) / 100, monto: Math.round(conIva * 100) / 100, cobranza: c.id });
+  }
+  return out;
+}
+// Proyectos y clientes con plan de cobro: sus cobros proyectados en el Excel quedan reemplazados por el plan.
+function fluConPlan(){
+  const nums = new Set(), cuits = new Set();
+  const conPlan = new Set(FLU.plan.map(r => r.cobranza_id));
+  conPlan.forEach(id => { const c = FLU.cobs[id]; if (!c) return; const n = (String(c.ref || '').match(/(\d{3,})/) || [])[1]; if (n) nums.add(n); const d = fluDigitos(c.cuit); if (d.length === 11) cuits.add(d); });
+  return { nums, cuits };
+}
+function fluReemplazado(m, cp){
+  if (!(m.efecto > 0) || !['A', 'B'].includes(m.letra)) return '';
+  const d = fluDigitos(m.cuit); if (d.length === 11 && cp.cuits.has(d)) return 'cliente con plan de cobro';
+  const txt = [m.if_cc, m.oc_pe, m.detalle].join(' ');
+  for (const n of cp.nums) if (new RegExp('(^|\\D)' + n + '(\\D|$)').test(txt)) return 'proyecto ' + n + ' con plan de cobro';
+  return '';
+}
+// Lista de eventos de la base: [{clave, fecha, dia, efecto, ...}] solo bancos en pesos
+function fluBase(){
+  const hoy = fluHoy(), cp = fluConPlan(), ev = [], reempl = [];
+  for (const m0 of FLU.movs) {
+    if (m0.moneda !== 'ARS' || m0.letra === 'E') continue;
+    const a = FLU.ajustes[m0.clave];
+    if (a && a.excluir) continue;
+    const m = Object.assign({}, m0, a ? { fecha: a.fecha || m0.fecha, efecto: a.efecto != null ? +a.efecto : +m0.efecto, ajustado: true } : { efecto: +m0.efecto });
+    const rz = FLU.planOk ? fluReemplazado(m, cp) : ''; if (rz) { reempl.push(Object.assign(m, { motivo: rz })); continue; }
+    ev.push(m);
+  }
+  if (FLU.planOk) for (const p0 of fluPlanEventos()) { if (!p0.enPesos) continue; const a = FLU.ajustes[p0.clave]; if (a && a.excluir) continue;
+    ev.push(Object.assign({}, p0, a ? { fecha: a.fecha || p0.fecha, efecto: a.efecto != null ? +a.efecto : p0.efecto, ajustado: true } : {})); }
+  ev.forEach(e => { e.dia = Math.max(0, fluDia(e.fecha, hoy)); e.atrasado = fluDia(e.fecha, hoy) < 0; });
+  return { ev, reempl };
+}
+const fluSaldoIni = () => ((FLU.foto && FLU.foto.bancos) || []).filter(b => b.moneda === 'ARS').reduce((s, b) => s + (+b.saldo_hoy || 0), 0);
+function fluLoan(L, hoy){
+  const P = (+L.monto || 0) * 1e6; if (P <= 0) return null; const f0 = L.fecha || hoy;
+  const n = Math.max(1, Math.round(+L.cuotas || 1)), i = (+L.tna || 0) / 100 / 12, out = [];
+  if (L.tipo === 'b') { for (let k = 1; k <= n; k++) out.push({ f: fluAddMeses(f0, k), v: P * i + (k === n ? P : 0) }); }
+  else { const c = i === 0 ? P / n : P * i / (1 - Math.pow(1 + i, -n)); for (let k = 1; k <= n; k++) out.push({ f: fluAddMeses(f0, k), v: c }); }
+  const gas = P * (+L.gastos || 0) / 100; return { P, f0, gas, net: P - gas, out, intereses: out.reduce((a, x) => a + x.v, 0) - P };
+}
+// Corre la base (s = null) o un escenario: saldo de cada día hasta el horizonte
+function fluCorrer(base, s){
+  const hoy = fluHoy(), fin = fluFinMes(hoy, 7), N = fluDia(fin, hoy), ev = new Float64Array(N + 1);
+  const add = (d, v) => { d = Math.max(0, d); if (d <= N) ev[d] += v; };
+  let costo = 0, desc = 0, descN = 0;
+  const fd = s && s.cheq.fecha ? Math.max(0, fluDia(s.cheq.fecha, hoy)) : -1, tasa = s ? (+s.cheq.tasa || 0) / 100 : 0;
+  for (const m of base.ev) {
+    if (s && m.cheque && s.cheq.sel[m.clave] && m.dia > fd && fd >= 0) { const c = m.efecto * tasa * (m.dia - fd) / 365; add(fd, m.efecto - c); costo += c; desc += m.efecto; descN++; continue; }
+    let sh = 0;
+    if (s) { const o = s.ov[m.clave];
+      if (o !== undefined && o !== '' && !isNaN(+o)) sh = +o;
+      else if (m.efecto < 0 && s.rule.cats[m.letra] && (!s.rule.desde || m.fecha >= s.rule.desde) && (!s.rule.hasta || m.fecha <= s.rule.hasta)) sh = +s.rule.dias || 0; }
+    add(m.dia + sh, m.efecto);
+  }
+  const lp = s ? fluLoan(s.loan, hoy) : null; let costoL = 0;
+  if (lp) { add(fluDia(lp.f0, hoy), lp.net); for (const q of lp.out) add(fluDia(q.f, hoy), -q.v); costoL = lp.intereses + lp.gas; }
+  const bal = new Float64Array(N + 1); let b = fluSaldoIni(); for (let d = 0; d <= N; d++) { b += ev[d]; bal[d] = b; }
+  const peor = hasta => { const e = Math.min(N, fluDia(hasta, hoy)); let mn = Infinity, md = 0; for (let d = 0; d <= e; d++) if (bal[d] < mn) { mn = bal[d]; md = d; } return { min: mn, dia: md, falta: Math.max(0, -mn) }; };
+  return { hoy, N, bal, ev, peor, costoDesc: costo, desc, descN, lp, costoL, at: iso => bal[Math.min(N, Math.max(0, fluDia(iso, hoy)))] };
+}
+
+// ---------------------------------------------------------------------------------
+// Pantallas
+// ---------------------------------------------------------------------------------
+function fluTabs(){ return '<div class="mtabs" style="margin:4px 0 14px">' + FLU_TABS.map(([id, l]) => '<button class="mtab' + (FLU.tab === id ? ' active' : '') + '" data-flutab="' + id + '">' + l + '</button>').join('') + '</div>'; }
+function fluCabecera(){
+  const f = FLU.foto, ed = SP.editar;
+  const bancos = f ? f.bancos.map(b => '<span title="' + esc(b.archivo + (b.modificado ? ' · modificado ' + fmtFecha(b.modificado) + (b.por ? ' por ' + b.por : '') : '')) + '">' + esc(b.banco) + ' <b>' + (b.moneda === 'ARS' ? fluM(b.saldo_hoy) : (b.moneda === 'USD' ? 'US$ ' : '') + fmtNum(b.saldo_hoy)) + '</b>' + (b.fecha_hoy ? ' <span class="muted">(' + fluD(b.fecha_hoy) + ')</span>' : '') + '</span>').join(' · ') : '';
+  return '<div class="card" style="padding:12px 14px;margin-bottom:12px"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center">'
+    + '<div style="font-size:13px">' + (f ? 'Bancos leídos el <b>' + fmtFecha(String(f.creado_en).slice(0,10)) + ' ' + String(new Date(f.creado_en).toTimeString()).slice(0,5) + '</b>' + (f.creado_por ? ' por ' + esc(f.creado_por) : '') + ' · base al <b>' + fluD(f.hoy) + '</b>' : '<b>Todavía no se leyeron las conciliaciones.</b>') + '</div>'
+    + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label style="font-size:12px" class="muted">TC USD → $ <input id="flu-tc" value="' + esc(FLU.cfg.tc_usd) + '" style="width:80px;padding:5px 7px;border:1px solid var(--line-strong);border-radius:7px"' + (ed ? '' : ' disabled') + '></label>'
+    + (ed ? '<button class="btn" type="button" id="flu-sp">Actualizar desde SharePoint</button><label class="btn ghost" style="cursor:pointer">Subir Excel<input type="file" id="flu-up" accept=".xlsx" multiple hidden></label>' : '') + '</div></div>'
+    + (bancos ? '<div class="muted" style="font-size:12px;margin-top:8px;line-height:1.7">' + bancos + '</div>' : '')
+    + (f && f.nota ? '<div style="font-size:12px;color:#b0584f;margin-top:6px">' + esc(f.nota) + '</div>' : '')
+    + '<div id="flu-prog" class="muted" style="font-size:12px;margin-top:4px">' + esc(FLU.prog) + '</div></div>';
+}
+function fluRender(){
+  document.getElementById('topActions').innerHTML = '';
+  if (!FLU.cargado) { $main.innerHTML = '<div class="empty">Cargando…</div>'; fluCargar(); return; }
+  if (FLU.err) { $main.innerHTML = '<div class="card"><div class="empty">No pude leer el flujo de fondos: ' + esc(FLU.err) + '<br><span class="muted">¿Falta correr sql/2026-12-18_flujo_fondos.sql o tildar la sección «Flujo de fondos» en Usuarios?</span></div></div>'; return; }
+  let cuerpo = '';
+  if (FLU.tab === 'ayuda') cuerpo = fluGuia();
+  else if (!FLU.foto) cuerpo = '<div class="card"><div class="empty">Tocá <b>Actualizar desde SharePoint</b> para leer las conciliaciones de 03. BANCOS (o subí los Excel).</div></div>';
+  else if (FLU.tab === 'esc') cuerpo = fluEscHtml();
+  else if (FLU.tab === 'movs') cuerpo = fluMovsHtml();
+  else cuerpo = fluTableroHtml();
+  $main.innerHTML = fluTabs() + (FLU.tab === 'ayuda' ? '' : fluCabecera()) + cuerpo;
+  fluEventos();
+}
+function fluGrafico(series, hoy, N){
+  const W = 1000, Hh = 240, pl = 58, pr = 10, pt = 10, pb = 26;
+  let mn = 0, mx = 0; series.forEach(s => { for (let d = 0; d <= N; d++) { mn = Math.min(mn, s.bal[d]); mx = Math.max(mx, s.bal[d]); } });
+  if (mx === mn) mx = mn + 1;
+  const X = d => pl + (W - pl - pr) * d / N, Y = v => pt + (Hh - pt - pb) * (mx - v) / (mx - mn);
+  let g = '<svg viewBox="0 0 ' + W + ' ' + Hh + '" style="width:100%;height:auto;display:block" role="img" aria-label="Saldo diario de los bancos en pesos">';
+  for (let k = 0; k <= 4; k++) { const v = mn + (mx - mn) * k / 4; g += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" stroke="#e6e2d6"/><text x="' + (pl - 6) + '" y="' + (Y(v) + 4) + '" font-size="11" text-anchor="end" fill="#8a8577">' + (v / 1e6).toLocaleString('es-AR', { maximumFractionDigits:0 }) + '</text>'; }
+  if (mn < 0) g += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + Y(0) + '" y2="' + Y(0) + '" stroke="#b0584f" stroke-width="1.2"/>';
+  for (let k = 1; k <= 6; k++) { const f = fluFinMes(hoy, k - 1), d = fluDia(f, hoy); if (d > 0 && d <= N) g += '<line x1="' + X(d) + '" x2="' + X(d) + '" y1="' + pt + '" y2="' + (Hh - pb) + '" stroke="#f0ede4"/><text x="' + X(d) + '" y="' + (Hh - 8) + '" font-size="11" text-anchor="middle" fill="#8a8577">' + fluD(f).slice(0, 5) + '</text>'; }
+  series.forEach((s, i) => { let p = ''; for (let d = 0; d <= N; d++) p += (d ? 'L' : 'M') + X(d).toFixed(1) + ' ' + Y(s.bal[d]).toFixed(1);
+    g += '<path d="' + p + '" fill="none" stroke="' + s.color + '" stroke-width="' + (i ? 2 : 2) + '"' + (s.dash ? ' stroke-dasharray="6 4"' : '') + '><title>' + esc(s.nombre) + '</title></path>'; });
+  return g + '</svg><div class="muted" style="font-size:11.5px;margin-top:4px">Millones de pesos · ' + series.map(s => '<span style="color:' + s.color + '">━</span> ' + esc(s.nombre)).join(' · ') + '</div>';
+}
+function fluTableroHtml(){
+  const base = fluBase(), R = fluCorrer(base, null), hoy = R.hoy, h3 = fluFinMes(hoy, 3), h6 = fluFinMes(hoy, 6);
+  const p3 = R.peor(h3), p6 = R.peor(h6), Nh = fluDia(FLU.horiz === 6 ? h6 : h3, hoy);
+  const ent = (desde, hasta) => base.ev.filter(e => e.efecto > 0 && e.dia >= desde && e.dia <= hasta).reduce((s, e) => s + e.efecto, 0);
+  const sal = (desde, hasta) => base.ev.filter(e => e.efecto < 0 && e.dia >= desde && e.dia <= hasta).reduce((s, e) => s + e.efecto, 0);
+  const ventas = base.ev.filter(e => e.plan && e.dia <= 90).reduce((s, e) => s + e.efecto, 0);
+  const kpi = (l, v, sub, mal) => '<div class="kpi"><div class="kpi-label">' + l + '</div><div class="kpi-value" style="' + (mal ? 'color:#b0584f' : '') + '">' + v + '</div><div class="kpi-sub">' + sub + '</div></div>';
+  let h = '<div class="kpi-grid">'
+    + kpi('Saldo hoy · bancos en pesos', fluM(fluSaldoIni()), 'suma del saldo de la fila HOY de cada conciliación')
+    + kpi('Falta de caja hasta ' + fluD(h3), fluM(p3.falta), p3.falta ? 'peor día: ' + fluD(fluMasDias(hoy, p3.dia)) : 'no hay faltante', p3.falta > 0)
+    + kpi('Falta de caja hasta ' + fluD(h6), fluM(p6.falta), p6.falta ? 'peor día: ' + fluD(fluMasDias(hoy, p6.dia)) : 'no hay faltante', p6.falta > 0)
+    + kpi('Cobros de ventas (plan) · 90 días', fluM(ventas), FLU.planOk ? 'con IVA, en pesos a TC ' + esc(FLU.cfg.tc_usd) : 'sin acceso a Cobranzas')
+    + '</div>';
+  h += '<div class="card" style="padding:14px;margin-bottom:12px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:8px"><b>Saldo día por día · bancos en pesos juntos</b><span><button class="btn sm' + (FLU.horiz === 3 ? '' : ' ghost') + '" type="button" data-fluh="3">Hasta ' + fluD(h3) + '</button> <button class="btn sm' + (FLU.horiz === 6 ? '' : ' ghost') + '" type="button" data-fluh="6">Hasta ' + fluD(h6) + '</button></span></div>'
+    + fluGrafico([{ nombre: 'Flujo base', bal: R.bal, color: '#5f7a4e' }], hoy, Nh) + '</div>';
+  // semanas
+  const sem = []; for (let d0 = 0; d0 <= Nh; d0 += 7) { const d1 = Math.min(Nh, d0 + 6); let mn = Infinity; for (let d = d0; d <= d1; d++) mn = Math.min(mn, R.bal[d]); sem.push({ d0, d1, mn, e: ent(d0, d1), s: sal(d0, d1) }); }
+  h += '<div class="grid2" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:12px">';
+  h += '<div class="card"><div class="card-h"><h3>Falta por semana</h3></div><div class="tbl-hscroll"><table class="grid"><thead><tr><th>Semana</th><th class="r">Entradas</th><th class="r">Salidas</th><th class="r">Peor saldo</th></tr></thead><tbody>'
+    + sem.map(w => '<tr><td>' + fluD(fluMasDias(hoy, w.d0)) + ' al ' + fluD(fluMasDias(hoy, w.d1)) + '</td><td class="r">' + fluM(w.e) + '</td><td class="r">' + fluM(w.s) + '</td><td class="r" style="' + (w.mn < 0 ? 'color:#b0584f;font-weight:700' : '') + '">' + fluM(w.mn) + '</td></tr>').join('') + '</tbody></table></div></div>';
+  // por banco
+  const bancos = {}; ((FLU.foto && FLU.foto.bancos) || []).filter(b => b.moneda === 'ARS').forEach(b => { bancos[b.banco] = { saldo: +b.saldo_hoy || 0, e: 0, s: 0 }; });
+  base.ev.filter(e => e.dia <= Nh).forEach(e => { const k = e.banco; bancos[k] = bancos[k] || { saldo: 0, e: 0, s: 0 }; if (e.efecto > 0) bancos[k].e += e.efecto; else bancos[k].s += e.efecto; });
+  h += '<div class="card"><div class="card-h"><h3>Por banco hasta ' + fluD(fluMasDias(hoy, Nh)) + '</h3></div><div class="tbl-hscroll"><table class="grid"><thead><tr><th>Banco</th><th class="r">Saldo hoy</th><th class="r">Entradas</th><th class="r">Salidas</th><th class="r">Saldo final</th></tr></thead><tbody>'
+    + Object.entries(bancos).map(([k, b]) => '<tr><td>' + esc(k) + '</td><td class="r">' + fluM(b.saldo) + '</td><td class="r">' + fluM(b.e) + '</td><td class="r">' + fluM(b.s) + '</td><td class="r"><b>' + fluM(b.saldo + b.e + b.s) + '</b></td></tr>').join('')
+    + '</tbody></table></div><div class="muted" style="font-size:11.5px;padding:8px 14px">Sin transferencias entre cuentas ni FCI: por eso el saldo final de cada banco no es el del Excel; el total sí.</div></div>';
+  // pagos grandes 30 días
+  const pagos = base.ev.filter(e => e.efecto < 0 && e.dia <= 30).sort((a, b) => a.efecto - b.efecto).slice(0, 20);
+  h += '<div class="card"><div class="card-h"><h3>Pagos más grandes · próximos 30 días</h3></div><div class="tbl-hscroll"><table class="grid"><thead><tr><th>Fecha</th><th>Banco</th><th>Pago</th><th class="r">Importe</th></tr></thead><tbody>'
+    + pagos.map(e => '<tr><td>' + fluD(e.fecha) + (e.atrasado ? ' <span class="badge b-rojo">atrasado</span>' : '') + '</td><td>' + esc(e.banco) + '</td><td><span class="muted">' + esc(e.letra) + '</span> ' + esc(e.nombre || e.detalle).slice(0, 40) + '<div class="muted" style="font-size:11px">' + esc(e.detalle).slice(0, 60) + '</div></td><td class="r">' + fluM(e.efecto) + '</td></tr>').join('') + '</tbody></table></div></div>';
+  // ventas: plan y reemplazados
+  const pv = base.ev.filter(e => e.plan).sort((a, b) => a.dia - b.dia);
+  h += '<div class="card"><div class="card-h"><h3>Cobros de ventas desde el plan de cobro</h3></div>'
+    + (FLU.planOk ? '<div class="tbl-hscroll"><table class="grid"><thead><tr><th>Fecha</th><th>Cobro</th><th class="r">En pesos</th></tr></thead><tbody>'
+      + (pv.length ? pv.map(e => '<tr><td>' + fluD(e.fecha) + (e.atrasado ? ' <span class="badge b-rojo">atrasado</span>' : '') + '</td><td>' + esc(e.nombre) + '<div class="muted" style="font-size:11px">' + esc(e.detalle) + '</div></td><td class="r">' + fluM(e.efecto) + '</td></tr>').join('') : '<tr><td colspan="3" class="muted">Sin cobros pendientes en los planes.</td></tr>')
+      + '</tbody></table></div><div class="muted" style="font-size:11.5px;padding:8px 14px">Reemplazan ' + base.reempl.length + ' cobros proyectados de los Excel (' + fluM(base.reempl.reduce((s, m) => s + m.efecto, 0)) + '): ' + esc(base.reempl.slice(0, 8).map(m => m.banco + ' ' + fluD(m.fecha) + ' ' + (m.nombre || m.detalle).slice(0, 24)).join(' · ')) + (base.reempl.length > 8 ? '…' : '') + '. Se ven en Movimientos.</div>'
+      : '<div class="empty">Para sumar las ventas del plan de cobro hace falta ver la sección Cobranzas.</div>') + '</div>';
+  return h + '</div>';
+}
+
+// ---- Escenarios ----
+let FLU_GUARDAR_T = null;
+function fluEscGuardar(){
+  if (!SP.editar) return; clearTimeout(FLU_GUARDAR_T);
+  FLU_GUARDAR_T = setTimeout(async () => { const i = FLU.escAct, s = FLU.esc[i]; const { nombre, ...config } = s;
+    const { error } = await sb.from('flujo_escenarios').upsert({ id: i + 1, nombre, config, por: SP.yo || null, actualizado_en: new Date().toISOString() });
+    if (error) toast('No se guardó el escenario: ' + error.message); }, 700);
+}
+function fluEscHtml(){
+  const base = fluBase(), RB = fluCorrer(base, null), hoy = RB.hoy, h3 = fluFinMes(hoy, 3), N3 = fluDia(h3, hoy), ed = SP.editar;
+  const RS = FLU.esc.map(s => fluCorrer(base, s)), s = FLU.esc[FLU.escAct], r = RS[FLU.escAct], act = [0, 1, 2].filter(i => FLU.esc[i].on);
+  const inp = (id, v, t, w) => '<input id="' + id + '" ' + (t ? 'type="' + t + '" ' : '') + 'value="' + esc(v == null ? '' : v) + '" style="width:' + (w || 120) + 'px;padding:5px 7px;border:1px solid var(--line-strong);border-radius:7px"' + (ed ? '' : ' disabled') + '>';
+  let h = '<div class="mtabs" style="margin-bottom:10px">' + FLU.esc.map((e, i) => '<button class="mtab' + (i === FLU.escAct ? ' active' : '') + '" data-fluesc="' + i + '"><span style="color:' + FLU_COL[i + 1] + '">●</span> ' + esc(e.nombre) + (e.on ? '' : ' <span class="muted">(oculto)</span>') + '</button>').join('') + '</div>';
+  // KPIs comparados
+  const p = R0 => R0.peor(h3);
+  h += '<div class="kpi-grid"><div class="kpi"><div class="kpi-label">Flujo base</div><div class="kpi-value"' + (p(RB).falta ? ' style="color:#b0584f"' : '') + '>' + fluM(p(RB).falta) + '</div><div class="kpi-sub">falta de caja máxima hasta ' + fluD(h3) + '</div></div>'
+    + act.map(i => { const d = p(RB).falta - p(RS[i]).falta; return '<div class="kpi" style="border-color:' + FLU_COL[i + 1] + '"><div class="kpi-label">' + esc(FLU.esc[i].nombre) + '</div><div class="kpi-value"' + (p(RS[i]).falta ? ' style="color:#b0584f"' : '') + '>' + fluM(p(RS[i]).falta) + '</div><div class="kpi-sub">' + (Math.abs(d) < 5e4 ? 'igual que la base' : (d > 0 ? 'baja la falta ' : 'sube la falta ') + fluM(Math.abs(d))) + '</div></div>'; }).join('') + '</div>';
+  h += '<div class="card" style="padding:14px;margin-bottom:12px">' + fluGrafico([{ nombre: 'Flujo base', bal: RB.bal, color: FLU_COL[0], dash: true }].concat(act.map(i => ({ nombre: FLU.esc[i].nombre, bal: RS[i].bal, color: FLU_COL[i + 1] }))), hoy, N3) + '</div>';
+  // controles del escenario activo
+  const cats = FLU_DIFERIBLES.map(k => '<label style="font-size:12px;margin-right:10px;white-space:nowrap"><input type="checkbox" data-flucat="' + k + '"' + (s.rule.cats[k] ? ' checked' : '') + (ed ? '' : ' disabled') + '> <b>' + k + '</b> ' + FLU_CATS[k] + '</label>').join('');
+  const lim = fluDia(h3, hoy);
+  const pagos = base.ev.filter(e => e.efecto < 0 && e.dia <= lim).sort((a, b) => a.efecto - b.efecto).slice(0, 40).sort((a, b) => a.dia - b.dia);
+  const cobros = base.ev.filter(e => e.efecto > 0 && !e.cheque && e.efecto >= 5e6 && e.dia <= lim).sort((a, b) => a.dia - b.dia).slice(0, 60);
+  const cheques = base.ev.filter(e => e.cheque).sort((a, b) => a.dia - b.dia);
+  const ovIn = e => '<input type="number" step="1" data-fluov="' + esc(e.clave) + '" value="' + (s.ov[e.clave] === undefined ? '' : s.ov[e.clave]) + '" placeholder="0" style="width:64px;padding:3px 5px;border:1px solid var(--line-strong);border-radius:6px"' + (ed ? '' : ' disabled') + '>';
+  const fila = e => '<tr><td>' + fluD(e.fecha) + '</td><td><span class="muted">' + esc(e.letra) + '</span> ' + esc((e.nombre || e.detalle || '').slice(0, 34)) + '<div class="muted" style="font-size:11px">' + esc((e.detalle || '').slice(0, 50)) + '</div></td><td class="r">' + fluM(e.efecto) + '</td><td class="r">' + ovIn(e) + '</td></tr>';
+  h += '<div class="card" style="padding:14px;margin-bottom:12px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><b>Nombre</b> ' + inp('fe-nom', s.nombre, '', 200) + '<label style="font-size:12.5px"><input type="checkbox" id="fe-on"' + (s.on ? ' checked' : '') + (ed ? '' : ' disabled') + '> mostrar en la comparación</label>'
+    + (ed ? '<button class="btn ghost sm" type="button" id="fe-copiar">Copiar de…</button><button class="btn ghost sm" type="button" id="fe-limpiar">Limpiar</button>' : '') + '</div>'
+    + '<details open><summary><b>1. Diferir pagos</b> <span class="muted">· días positivos atrasan, negativos adelantan · una fila de la lista manda sobre la regla</span></summary><div style="margin:8px 0">' + cats + '</div><div style="display:flex;gap:10px;flex-wrap:wrap;font-size:12.5px;align-items:center">Pagos del ' + inp('fe-desde', s.rule.desde, 'date') + ' al ' + inp('fe-hasta', s.rule.hasta, 'date') + ' → ' + inp('fe-dias', s.rule.dias, 'number', 70) + ' días</div>'
+    + '<div class="tbl-hscroll" style="max-height:300px;overflow:auto;margin-top:8px"><table class="grid"><thead><tr><th>Fecha</th><th>Pago grande hasta ' + fluD(h3) + '</th><th class="r">Importe</th><th class="r">Días</th></tr></thead><tbody>' + pagos.map(fila).join('') + '</tbody></table></div></details>'
+    + '<details style="margin-top:10px"><summary><b>2. Mover cobranzas</b> <span class="muted">· cobros de $ 5 M o más (incluye los del plan de cobro)</span></summary><div class="tbl-hscroll" style="max-height:300px;overflow:auto;margin-top:8px"><table class="grid"><thead><tr><th>Fecha</th><th>Cobro</th><th class="r">Importe</th><th class="r">Días</th></tr></thead><tbody>' + cobros.map(fila).join('') + '</tbody></table></div></details>'
+    + '<details style="margin-top:10px"><summary><b>3. Descontar cheques de clientes</b> <span class="muted">· entra el valor nominal el día del descuento menos el interés hasta el vencimiento (simple, 365 días)</span></summary><div style="display:flex;gap:10px;flex-wrap:wrap;font-size:12.5px;align-items:center;margin:8px 0">Fecha del descuento ' + inp('fe-cfecha', s.cheq.fecha, 'date') + ' Tasa anual % ' + inp('fe-ctasa', s.cheq.tasa, 'number', 70)
+    + (ed ? '<button class="btn ghost sm" type="button" data-fluch="todos">Todos</button><button class="btn ghost sm" type="button" data-fluch="ninguno">Ninguno</button>' : '') + '</div>'
+    + '<div class="muted" style="font-size:12px">' + (r.descN ? 'Descuenta ' + fluM(r.desc) + ' · costo ' + fluM(r.costoDesc) + ' · entra ' + fluM(r.desc - r.costoDesc) : 'Marcá los cheques a descontar.') + '</div>'
+    + '<div class="tbl-hscroll" style="max-height:260px;overflow:auto;margin-top:6px"><table class="grid"><thead><tr><th></th><th>Vence</th><th>Cliente</th><th class="r">Importe</th></tr></thead><tbody>' + (cheques.length ? cheques.map(e => '<tr><td><input type="checkbox" data-flucheq="' + esc(e.clave) + '"' + (s.cheq.sel[e.clave] ? ' checked' : '') + (ed ? '' : ' disabled') + '></td><td>' + fluD(e.fecha) + '</td><td>' + esc((e.nombre || e.detalle || '').slice(0, 40)) + '</td><td class="r">' + fluM(e.efecto) + '</td></tr>').join('') : '<tr><td colspan="4" class="muted">No hay cheques en cartera en las conciliaciones.</td></tr>') + '</tbody></table></div></details>'
+    + '<details style="margin-top:10px"><summary><b>4. Tomar un préstamo</b></summary><div style="display:flex;gap:10px;flex-wrap:wrap;font-size:12.5px;align-items:center;margin:8px 0">Monto (millones $) ' + inp('fe-lmonto', s.loan.monto, 'number', 80) + ' Acreditación ' + inp('fe-lfecha', s.loan.fecha, 'date') + ' TNA % ' + inp('fe-ltna', s.loan.tna, 'number', 70) + ' Cuotas ' + inp('fe-lcuotas', s.loan.cuotas, 'number', 60)
+    + ' Sistema <select id="fe-ltipo"' + (ed ? '' : ' disabled') + ' style="padding:5px;border:1px solid var(--line-strong);border-radius:7px"><option value="f"' + (s.loan.tipo === 'f' ? ' selected' : '') + '>Cuota fija (francés)</option><option value="b"' + (s.loan.tipo === 'b' ? ' selected' : '') + '>Interés mensual y capital al final</option></select> Gastos y sellos % ' + inp('fe-lgas', s.loan.gastos, 'number', 60) + '</div>'
+    + '<div class="muted" style="font-size:12px">' + (r.lp ? 'Entra ' + fluM(r.lp.net) + ' · cuota ' + fluM(r.lp.out[0].v) + ' × ' + r.lp.out.length + ' · costo total ' + fluM(r.costoL) : 'Cargá un monto para armar el préstamo.') + '</div></details></div>';
+  // comparación
+  const filas = [['Falta de caja máxima hasta ' + fluD(h3), x => fluM(x.peor(h3).falta)], ['Día del peor saldo', x => fluD(fluMasDias(hoy, x.peor(h3).dia))]]
+    .concat([0, 1, 2, 3].map(k => { const f = fluFinMes(hoy, k); return ['Saldo al ' + fluD(f), x => fluM(x.at(f))]; }))
+    .concat([['Costo (descuento + préstamo)', x => fluM((x.costoDesc || 0) + (x.costoL || 0))]]);
+  h += '<div class="card"><div class="card-h"><h3>Comparación contra el flujo base</h3>' + '<button class="btn ghost sm" type="button" id="fe-resumen">Copiar resumen</button></div><div class="tbl-hscroll"><table class="grid"><thead><tr><th>Indicador</th><th class="r">Flujo base</th>' + act.map(i => '<th class="r" style="color:' + FLU_COL[i + 1] + '">' + esc(FLU.esc[i].nombre) + '</th>').join('') + '</tr></thead><tbody>'
+    + filas.map(([l, fn]) => '<tr><td>' + l + '</td><td class="r">' + fn(RB) + '</td>' + act.map(i => '<td class="r">' + fn(RS[i]) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div></div>';
+  FLU._resumen = () => 'Escenarios de flujo de fondos, base al ' + fluD(hoy) + '\nFalta de caja máxima hasta ' + fluD(h3) + ': base ' + fluM(p(RB).falta) + act.map(i => '; ' + FLU.esc[i].nombre + ' ' + fluM(p(RS[i]).falta)).join('') + '.';
+  return h;
+}
+
+// ---- Movimientos (detalle con correcciones) ----
+function fluMovsHtml(){
+  const base = fluBase(), F = FLU.fil, q = fold(F.q);
+  let lista = base.ev.map(e => Object.assign({ estado: e.ajustado ? 'corregido' : '' }, e))
+    .concat(base.reempl.map(e => Object.assign({ estado: 'reemplazado', dia: Math.max(0, fluDia(e.fecha, fluHoy())) }, e)))
+    .concat(FLU.movs.filter(m => m.moneda === 'ARS' && FLU.ajustes[m.clave] && FLU.ajustes[m.clave].excluir).map(m => Object.assign({ estado: 'excluido', dia: Math.max(0, fluDia(m.fecha, fluHoy())) }, m)));
+  if (F.banco) lista = lista.filter(e => e.banco === F.banco);
+  if (F.letra) lista = lista.filter(e => e.letra === F.letra);
+  if (F.solo) lista = lista.filter(e => F.solo === 'corr' ? !!e.estado : F.solo === 'ent' ? e.efecto > 0 : e.efecto < 0);
+  if (q) lista = lista.filter(e => fold([e.nombre, e.detalle, e.cod, e.if_cc, e.oc_pe, e.numero].join(' ')).includes(q));
+  lista.sort((a, b) => a.dia - b.dia || a.efecto - b.efecto);
+  const bancos = [...new Set(base.ev.map(e => e.banco).concat(base.reempl.map(e => e.banco)))].sort();
+  const sel = (id, v, ops) => '<select id="' + id + '" style="padding:5px;border:1px solid var(--line-strong);border-radius:7px">' + ops.map(([k, l]) => '<option value="' + k + '"' + (k === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select>';
+  const tot = lista.filter(e => e.estado !== 'reemplazado' && e.estado !== 'excluido').reduce((s, e) => s + e.efecto, 0);
+  return '<div class="card" style="padding:12px 14px;margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">'
+    + '<input id="fm-q" placeholder="Buscar proveedor, cliente, detalle, proyecto…" value="' + esc(F.q) + '" style="flex:1 1 220px;padding:6px 8px;border:1px solid var(--line-strong);border-radius:7px">'
+    + sel('fm-banco', F.banco, [['', 'Todos los bancos']].concat(bancos.map(b => [b, b])))
+    + sel('fm-letra', F.letra, [['', 'Todas las categorías']].concat(Object.entries(FLU_CATS).map(([k, l]) => [k, k + ' · ' + l])))
+    + sel('fm-solo', F.solo, [['', 'Entradas y salidas'], ['ent', 'Solo entradas'], ['sal', 'Solo salidas'], ['corr', 'Corregidos, reemplazados o excluidos']])
+    + '<span class="muted" style="font-size:12px">' + lista.length + ' movimientos · neto ' + fluM(tot) + '</span></div>'
+    + '<div class="card"><div class="tbl-hscroll"><table class="grid"><thead><tr><th>Fecha</th><th>Banco</th><th>Movimiento</th><th class="r">Importe</th><th></th></tr></thead><tbody>'
+    + lista.slice(0, 600).map(e => '<tr' + (e.estado === 'reemplazado' || e.estado === 'excluido' ? ' style="opacity:.55"' : '') + '><td style="white-space:nowrap">' + fluD(e.fecha) + (e.atrasado ? ' <span class="badge b-rojo">atrasado</span>' : '') + '</td><td>' + esc(e.banco) + '</td>'
+      + '<td><span class="muted">' + esc(e.letra) + '</span> ' + esc(e.nombre || e.cod || '') + (e.cheque ? ' <span class="badge b-azul">cheque</span>' : '') + (e.estado ? ' <span class="badge ' + (e.estado === 'corregido' ? 'b-ambar' : 'b-gris') + '">' + e.estado + (e.motivo ? ': ' + esc(e.motivo) : '') + '</span>' : '')
+      + '<div class="muted" style="font-size:11px">' + esc(e.detalle || '') + (e.if_cc ? ' · IF/CC ' + esc(e.if_cc) : '') + (e.oc_pe ? ' · ' + esc(e.oc_pe) : '') + (FLU.ajustes[e.clave] && FLU.ajustes[e.clave].nota ? ' · nota: ' + esc(FLU.ajustes[e.clave].nota) : '') + '</div></td>'
+      + '<td class="r" style="white-space:nowrap">' + fluM(e.efecto) + '</td><td>' + (SP.editar && e.estado !== 'reemplazado' ? '<button class="btn ghost sm" type="button" data-fluaj="' + esc(e.clave) + '">Corregir</button>' : '') + '</td></tr>').join('')
+    + '</tbody></table></div>' + (lista.length > 600 ? '<div class="muted" style="padding:8px 14px;font-size:12px">Se muestran los primeros 600: usá los filtros.</div>' : '') + '</div>';
+}
+function fluFormAjuste(clave){
+  const m = FLU.movs.find(x => x.clave === clave) || fluPlanEventos().find(x => x.clave === clave); if (!m) return;
+  const a = FLU.ajustes[clave] || {};
+  abrirModal('Corregir movimiento', '<div class="muted" style="font-size:12.5px;margin-bottom:10px">' + esc(m.banco) + ' · ' + fluD(m.fecha) + ' · ' + esc(m.nombre || '') + ' · ' + esc(m.detalle || '') + ' · ' + fluM(+m.efecto) + '<br>La corrección se guarda en la app (no toca el Excel) y sigue valiendo en las próximas lecturas mientras el movimiento no cambie.</div>'
+    + '<div class="frow c2"><div class="field"><label>Fecha</label><input id="fa-f" type="date" value="' + esc(a.fecha || m.fecha) + '"></div><div class="field"><label>Importe en pesos (− = salida)</label><input id="fa-m" value="' + (a.efecto != null ? a.efecto : m.efecto) + '"></div></div>'
+    + '<div class="field"><label><input type="checkbox" id="fa-x"' + (a.excluir ? ' checked' : '') + '> Excluir del flujo</label></div><div class="field"><label>Nota</label><input id="fa-n" value="' + esc(a.nota || '') + '" placeholder="Por qué se corrige"></div>',
+    (FLU.ajustes[clave] ? '<button class="btn ghost" type="button" id="fa-del">Quitar corrección</button>' : '') + '<button class="btn ghost" type="button" id="fa-no">Cancelar</button><button class="btn" type="button" id="fa-ok">Guardar</button>');
+  const fin = () => { cerrarModal(); fluRender(); };
+  document.getElementById('fa-no').addEventListener('click', cerrarModal);
+  const del = document.getElementById('fa-del'); if (del) del.addEventListener('click', async () => { const { error } = await sb.from('flujo_ajustes').delete().eq('clave', clave); if (error) { toast('No se pudo: ' + error.message); return; } delete FLU.ajustes[clave]; toast('Corrección quitada'); fin(); });
+  document.getElementById('fa-ok').addEventListener('click', async () => {
+    const fila = { clave, fecha: document.getElementById('fa-f').value || null, efecto: cobNum(document.getElementById('fa-m').value), excluir: document.getElementById('fa-x').checked, nota: document.getElementById('fa-n').value.trim() || null, por: SP.yo || null, actualizado_en: new Date().toISOString() };
+    if (String(document.getElementById('fa-m').value).trim().startsWith('-') || String(document.getElementById('fa-m').value).trim().startsWith('−')) fila.efecto = -Math.abs(fila.efecto);
+    const { error } = await sb.from('flujo_ajustes').upsert(fila); if (error) { toast('No se pudo: ' + error.message); return; }
+    FLU.ajustes[clave] = fila; toast('Corrección guardada'); fin(); });
+}
+
+function fluEventos(){
+  document.querySelectorAll('[data-flutab]').forEach(b => b.addEventListener('click', () => { FLU.tab = b.dataset.flutab; fluRender(); }));
+  document.querySelectorAll('[data-fluh]').forEach(b => b.addEventListener('click', () => { FLU.horiz = +b.dataset.fluh; fluRender(); }));
+  const tc = document.getElementById('flu-tc'); if (tc) tc.addEventListener('change', async () => { FLU.cfg.tc_usd = tc.value.trim();
+    const { error } = await sb.from('flujo_config').upsert({ clave: 'tc_usd', valor: FLU.cfg.tc_usd }); if (error) toast('No se guardó el TC: ' + error.message); fluRender(); });
+  const correr = async fn => { const b = document.getElementById('flu-sp'); if (b) b.disabled = true;
+    try { const r = await fn(); toast('Leídos ' + r.bancos + ' bancos · ' + r.movs + ' movimientos proyectados' + (r.errores.length ? ' · con errores' : '')); if (r.errores.length) alert('No se pudieron leer:\n\n' + r.errores.join('\n')); FLU.cargado = false; FLU.prog = ''; await fluCargar(); }
+    catch (e) { FLU.prog = ''; fluProg(); alert('No se pudo leer:\n\n' + (e.message || e)); } finally { if (b) b.disabled = false; } };
+  const sp = document.getElementById('flu-sp'); if (sp) sp.addEventListener('click', () => correr(fluDesdeSharePoint));
+  const up = document.getElementById('flu-up'); if (up) up.addEventListener('change', () => { const fs = Array.from(up.files || []); if (!fs.length) return;
+    correr(() => fluImportar(fs.map(f => ({ nombre: f.name, modificado: new Date(f.lastModified).toISOString(), leer: () => f.arrayBuffer() })))); });
+  // movimientos
+  document.querySelectorAll('[data-fluaj]').forEach(b => b.addEventListener('click', () => fluFormAjuste(b.dataset.fluaj)));
+  const fm = (id, k, ev) => { const el = document.getElementById(id); if (el) el.addEventListener(ev || 'change', () => { FLU.fil[k] = el.value; fluRender(); if (id === 'fm-q') { const n = document.getElementById('fm-q'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }); };
+  fm('fm-q', 'q', 'input'); fm('fm-banco', 'banco'); fm('fm-letra', 'letra'); fm('fm-solo', 'solo');
+  // escenarios
+  document.querySelectorAll('[data-fluesc]').forEach(b => b.addEventListener('click', () => { FLU.escAct = +b.dataset.fluesc; fluRender(); }));
+  const s = FLU.esc[FLU.escAct]; if (!s || FLU.tab !== 'esc') return;
+  const cambio = () => { fluEscGuardar(); fluRender(); };
+  const v = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('change', () => { fn(el); cambio(); }); };
+  v('fe-nom', el => s.nombre = el.value.trim() || s.nombre); v('fe-on', el => s.on = el.checked);
+  v('fe-desde', el => s.rule.desde = el.value); v('fe-hasta', el => s.rule.hasta = el.value); v('fe-dias', el => s.rule.dias = +el.value || 0);
+  v('fe-cfecha', el => s.cheq.fecha = el.value); v('fe-ctasa', el => s.cheq.tasa = +el.value || 0);
+  v('fe-lmonto', el => s.loan.monto = +el.value || 0); v('fe-lfecha', el => s.loan.fecha = el.value); v('fe-ltna', el => s.loan.tna = +el.value || 0);
+  v('fe-lcuotas', el => s.loan.cuotas = +el.value || 1); v('fe-ltipo', el => s.loan.tipo = el.value); v('fe-lgas', el => s.loan.gastos = +el.value || 0);
+  document.querySelectorAll('[data-flucat]').forEach(el => el.addEventListener('change', () => { s.rule.cats[el.dataset.flucat] = el.checked ? 1 : 0; cambio(); }));
+  document.querySelectorAll('[data-fluov]').forEach(el => el.addEventListener('change', () => { if (el.value === '') delete s.ov[el.dataset.fluov]; else s.ov[el.dataset.fluov] = +el.value; cambio(); }));
+  document.querySelectorAll('[data-flucheq]').forEach(el => el.addEventListener('change', () => { if (el.checked) s.cheq.sel[el.dataset.flucheq] = 1; else delete s.cheq.sel[el.dataset.flucheq]; cambio(); }));
+  document.querySelectorAll('[data-fluch]').forEach(b => b.addEventListener('click', () => { s.cheq.sel = {}; if (b.dataset.fluch === 'todos') fluBase().ev.filter(e => e.cheque).forEach(e => s.cheq.sel[e.clave] = 1); cambio(); }));
+  const lim = document.getElementById('fe-limpiar'); if (lim) lim.addEventListener('click', () => { if (!confirm('¿Dejar «' + s.nombre + '» sin cambios?')) return; FLU.esc[FLU.escAct] = fluEscNormal({ nombre: s.nombre, on: s.on }); cambio(); });
+  const cop = document.getElementById('fe-copiar'); if (cop) cop.addEventListener('click', () => { const o = prompt('Copiar de qué escenario (' + FLU.esc.map((e, i) => (i + 1) + ' = ' + e.nombre).join(', ') + '):'); const i = (+o || 0) - 1;
+    if (i < 0 || i > 2 || i === FLU.escAct) return; FLU.esc[FLU.escAct] = fluEscNormal(Object.assign(JSON.parse(JSON.stringify(FLU.esc[i])), { nombre: s.nombre, on: s.on })); cambio(); });
+  const res = document.getElementById('fe-resumen'); if (res) res.addEventListener('click', () => { try { navigator.clipboard.writeText(FLU._resumen()); toast('Resumen copiado'); } catch (e) { prompt('Copiá el resumen:', FLU._resumen()); } });
+}
+
+function fluGuia(){
+  return '<div class="card" style="padding:18px 20px;font-size:13.5px;line-height:1.6">' + GUIA_CSS
+    + '<h3 style="margin-top:0">Flujo de fondos</h3><p>Saldo de los bancos en pesos día por día, la falta de caja y escenarios para cubrirla. Reemplaza los tableros de Alexis («Cuánta plata se necesita» y «Escenarios de flujo de fondos»).</p>'
+    + '<h4>De dónde salen los números</h4><ul>'
+    + '<li><b>Actualizar desde SharePoint</b> lee las conciliaciones de <b>Contabilidad / 03. BANCOS</b> («N- Banco - NOMBRE - …xlsx»). Si SharePoint no responde, <b>Subir Excel</b> lee los archivos que elijas. Cada lectura queda guardada (las últimas 12).</li>'
+    + '<li>De cada conciliación se toma el <b>saldo de la fila HOY</b> (columna A) y los movimientos <b>después de HOY</b> (proyectados). El importe de cada uno es la variación del «Saldo Final»: el MONTO menos los impuestos bancarios.</li>'
+    + '<li>No se cuentan las <b>E-</b> (transferencias entre cuentas, FCI, plazo fijo, atesoramiento): se compensan entre bancos.</li>'
+    + '<li>Lo proyectado con fecha ya pasada se cuenta <b>hoy</b> (aparece como atrasado).</li>'
+    + '<li>Solo suman los <b>bancos en pesos</b>. Las cuentas en dólares y Santander UY se muestran arriba, aparte.</li></ul>'
+    + '<h4>Ventas desde el plan de cobro</h4><ul>'
+    + '<li>Los cobros pendientes del <b>plan de cobro</b> (sección Cobranzas) entran al flujo <b>con IVA</b>, pasados a pesos con el <b>TC</b> de arriba, en su fecha estimada o, si ya están facturados, en el vencimiento de la factura.</li>'
+    + '<li>Esos cobros <b>reemplazan</b> a los cobros proyectados de los Excel del mismo cliente (por CUIT) o del mismo proyecto (número en IF/CC, OC/PE o detalle), para no contarlos dos veces. En Movimientos figuran como «reemplazado».</li>'
+    + '<li>Los cobros que factura una entidad de otro país (Avance Oriental) no entran a los bancos en pesos.</li></ul>'
+    + '<h4>Movimientos</h4><ul><li>El detalle de todo lo que entra al flujo, con filtros. <b>Corregir</b> cambia la fecha o el importe, o excluye un movimiento, sin tocar el Excel; la corrección sigue valiendo en las próximas lecturas mientras el movimiento no cambie en la conciliación.</li></ul>'
+    + '<h4>Escenarios</h4><ul><li>Hasta 3 escenarios, compartidos (los ve todo el que tiene esta sección): <b>diferir pagos</b> por categoría y rango de fechas o fila por fila, <b>mover cobranzas</b>, <b>descontar cheques</b> de clientes (interés simple, 365 días) y <b>tomar un préstamo</b> (cuota fija o interés mensual con capital al final). Se comparan contra el flujo base, que no se modifica.</li></ul>'
+    + '<h4>Permisos</h4><ul><li>La sección <b>Flujo de fondos</b> no se habilita sola: Dirección la tilda a mano, persona por persona, en Usuarios del portal. Ver = mirar; editar = leer los bancos, corregir y armar escenarios.</li></ul></div>';
+}
+
 </script>
 </body>
 </html>
