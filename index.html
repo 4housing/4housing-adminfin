@@ -1723,7 +1723,7 @@ function cobRenderLista(){
     const m = cobMon(c), s = cobSaldo(c); cta[m].n++; cta[m].pend += s;
     if (s > 0) { const d = cobDias(c); if (d != null && d > 0) cta[m].venc += s; else cta[m].porv += s; }
     if (c.factura_fecha) { const f = new Date(c.factura_fecha + 'T00:00:00').getTime(); if (f >= ini.getTime() && f < fin.getTime()) cta[m].base += cobTotal(c); }
-    COB.pagos.filter(p => p.cobranza_id === c.id && p.fecha).forEach(p => { const f = new Date(p.fecha + 'T00:00:00').getTime(); if (f >= ini.getTime() && f < fin.getTime()) cta[m].cobMes += (+p.monto || 0); });
+    COB.pagos.filter(p => p.cobranza_id === c.id && p.fecha).forEach(p => { const f = new Date(p.fecha + 'T00:00:00').getTime(); if (f >= ini.getTime() && f < fin.getTime()) cta[m].cobMes += pagoEnMon(p, m); });   // en la moneda de la cobranza (un pago en pesos se pasa con su TC), neto de IVA
   });
   const kpi = (k, lbl, val, mon, sub) => '<div class="kpi kpi-click' + (COB.fVenc === k ? ' active' : '') + '" data-cobvenc="' + k + '"><div class="kpi-label">' + lbl + ' · ' + mon + ' · sin IVA</div><div class="kpi-value">' + cobM(val, mon) + '</div><div class="kpi-sub">' + sub + '</div></div>';
   const cert = COB.plan.filter(r => r.estado === 'certificado' && COB.lista.some(c => c.id === r.cobranza_id && enUn(c)));
@@ -1733,7 +1733,7 @@ function cobRenderLista(){
     const obj = cta[m].base * 0.95, pct = obj > 0 ? Math.round(100 * cta[m].cobMes / obj) : 0;
     return kpi('porcobrar', 'Por cobrar', cta[m].pend, m, cta[m].n + ' cobranza(s)') + kpi('vencido', 'Vencido', cta[m].venc, m, 'facturas con días > 0')
       + kpi('porvencer', 'Por vencer', cta[m].porv, m, 'al día o sin factura')
-      + '<div class="kpi"><div class="kpi-label">Cobrado en el mes · ' + m + '</div><div class="kpi-value" style="color:' + (obj > 0 && cta[m].cobMes >= obj ? '#4f8a53' : '#b0584f') + '">' + cobM(cta[m].cobMes, m) + '</div><div class="kpi-sub">objetivo 95 % de lo facturado en el mes: ' + cobM(obj, m) + (obj > 0 ? ' · ' + pct + ' %' : '') + '</div></div>';
+      + '<div class="kpi"><div class="kpi-label">Cobrado en el mes · ' + m + ' · sin IVA</div><div class="kpi-value" style="color:' + (obj > 0 && cta[m].cobMes >= obj ? '#4f8a53' : '#b0584f') + '">' + cobM(cta[m].cobMes, m) + '</div><div class="kpi-sub">objetivo 95 % de lo facturado en el mes: ' + cobM(obj, m) + (obj > 0 ? ' · ' + pct + ' %' : '') + '</div></div>';
   }).join('');
 
   // Ageing de saldos en la moneda elegida (o la que tiene más cobranzas)
@@ -2197,7 +2197,7 @@ function cobImprimir(id){
     + '<h2>Cliente</h2><div style="font-size:12.5px">' + esc(c.razon_social || '—') + ' · CUIT ' + esc(c.cuit || '—') + '<br>Factura: ' + esc(c.factura_nro || '—') + (c.factura_fecha ? ' · emitida ' + fmtFecha(c.factura_fecha) : '') + '</div>'
     + '<h2>Detalle</h2><table>' + fila('Monto base de la operación', cobM(c.monto_total, m)) + adics.map(a => fila(esc(a.descripcion || '—'), cobM(a.monto, m))).join('') + '<tr class="tot"><td>TOTAL A COBRAR</td><td style="text-align:right">' + cobM(cobTotal(c), m) + '</td></tr></table>'
     + '<h2>Forma de pago acordada</h2><table>' + (fp || fila('Sin desglose', '')) + '</table>'
-    + '<h2>Pagos recibidos</h2><table>' + (pagos.length ? pagos.map(p => fila(fmtFecha(p.fecha) + ' · ' + esc(p.medio || '') + (p.notas ? ' · ' + esc(p.notas) : ''), cobM(p.monto, m))).join('') : fila('Sin pagos registrados', '')) + '</table>'
+    + '<h2>Pagos recibidos</h2><table>' + (pagos.length ? pagos.map(p => fila(fmtFecha(p.fecha) + ' · ' + esc(p.medio || '') + (p.notas ? ' · ' + esc(p.notas) : ''), cobM(p.monto, p.moneda || m) + ((p.moneda || m) !== m || +p.iva ? ' (neto ' + cobM(pagoEnMon(p, m), m) + ')' : ''))).join('') : fila('Sin pagos registrados', '')) + '</table>'
     + '<table style="margin-top:14px"><tr class="tot"><td>SALDO PENDIENTE</td><td style="text-align:right">' + cobM(cobSaldo(c), m) + '</td></tr></table>'
     + '<script>window.onload=()=>window.print()<\/script></body></html>');
   w.document.close();
