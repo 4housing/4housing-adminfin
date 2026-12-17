@@ -1642,6 +1642,10 @@ const pagoEnMon = (p, mon) => { const pm = p.moneda || mon, tc = +p.tc_cobro || 
   if (pm === mon || !tc) return v; return pm === 'ARS' ? v / tc : v * tc; };
 const cobPagado = id => { const c = COB.lista.find(x => x.id === id), mon = c ? cobMon(c) : 'USD';
   return COB.pagos.filter(p => p.cobranza_id === id).reduce((s, p) => s + pagoEnMon(p, mon), 0); };
+// Alícuota de IVA de un cobro: la de su factura; si todavía no se facturó, la estimada por la entidad
+// (Argentina 21 %). Para entidades de otro país se confirma al facturar.
+const cobIvaPctConocido = r => (r && r.factura_iva_pct != null) ? +r.factura_iva_pct : (r && String(r.entidad_id || '').startsWith('ar_') ? 21 : null);
+const cobIvaTxt = r => { const p = cobIvaPctConocido(r); return 'sin IVA · ' + (p == null ? 'IVA a definir al facturar' : '+ IVA ' + String(p).replace('.', ',') + ' %' + (r.factura_iva_pct == null ? ' (estimado)' : '')); };
 const cobIvaPct = r => (r && r.factura_iva_pct != null) ? +r.factura_iva_pct : (r && String(r.entidad_id || '').startsWith('uy_') ? 22 : 21);
 const cobroImputado = r => COB.pagos.filter(p => p.cobro_plan_id === r.id).reduce((s, p) => s + pagoEnMon(p, r.moneda || 'USD'), 0);
 // Vencimiento de un cobro facturado: fecha de factura + días de la condición.
@@ -1711,7 +1715,7 @@ function cobRenderLista(){
     if (c.factura_fecha) { const f = new Date(c.factura_fecha + 'T00:00:00').getTime(); if (f >= ini.getTime() && f < fin.getTime()) cta[m].base += cobTotal(c); }
     COB.pagos.filter(p => p.cobranza_id === c.id && p.fecha).forEach(p => { const f = new Date(p.fecha + 'T00:00:00').getTime(); if (f >= ini.getTime() && f < fin.getTime()) cta[m].cobMes += (+p.monto || 0); });
   });
-  const kpi = (k, lbl, val, mon, sub) => '<div class="kpi kpi-click' + (COB.fVenc === k ? ' active' : '') + '" data-cobvenc="' + k + '"><div class="kpi-label">' + lbl + ' · ' + mon + '</div><div class="kpi-value">' + cobM(val, mon) + '</div><div class="kpi-sub">' + sub + '</div></div>';
+  const kpi = (k, lbl, val, mon, sub) => '<div class="kpi kpi-click' + (COB.fVenc === k ? ' active' : '') + '" data-cobvenc="' + k + '"><div class="kpi-label">' + lbl + ' · ' + mon + ' · sin IVA</div><div class="kpi-value">' + cobM(val, mon) + '</div><div class="kpi-sub">' + sub + '</div></div>';
   const cert = COB.plan.filter(r => r.estado === 'certificado' && COB.lista.some(c => c.id === r.cobranza_id && enUn(c)));
   const kpiAF = cert.length ? '<div class="kpi kpi-click' + (COB.fVenc === 'afacturar' ? ' active' : '') + '" data-cobvenc="afacturar" style="border-color:#b3853a"><div class="kpi-label">A facturar (certificados)</div><div class="kpi-value" style="color:#b3853a">' + cert.length + '</div><div class="kpi-sub">'
     + ['USD','ARS'].map(m => { const t = cert.filter(r => (r.moneda || 'USD') === m).reduce((s, r) => s + (+r.monto || 0), 0); return t ? cobM(t, m) : ''; }).filter(Boolean).join(' · ') + ' · tocá para ver</div></div>' : '';
@@ -1758,7 +1762,7 @@ function cobRenderLista(){
     + sel('cob-mon', [['','Todas las monedas'],['USD','USD'],['ARS','ARS']], COB.fMoneda)
     + (hayF ? '<button class="btn ghost sm" id="cob-limpiar" type="button">Limpiar filtros</button>' : '')
     + '<span class="muted" style="margin-left:auto;font-size:12px">' + list.length + ' cobranza(s)</span></div>'
-    + '<div class="card">' + (list.length ? '<div class="tbl-hscroll"><table class="grid"><thead><tr><th>Ref.</th><th>Cliente</th><th>Unidad</th><th>Factura</th><th>Días</th><th>Próximo cobro (plan)</th><th>Total</th><th>Saldo</th><th>Estado</th></tr></thead><tbody>' + filas + '</tbody></table></div>'
+    + '<div class="card">' + (list.length ? '<div class="tbl-hscroll"><table class="grid"><thead><tr><th>Ref.</th><th>Cliente</th><th>Unidad</th><th>Factura</th><th>Días</th><th>Próximo cobro (plan)</th><th>Total s/IVA</th><th>Saldo s/IVA</th><th>Estado</th></tr></thead><tbody>' + filas + '</tbody></table></div>'
       : '<div class="empty">No hay cobranzas con este filtro. Las ventas llegan solas cuando Comercial gana una OE.</div>') + '</div>';
 
   cobTabsEventos();
@@ -1810,21 +1814,22 @@ function cobAbrir(id){
           + (r.tc_criterio ? ' · TC: ' + esc(r.tc_criterio) : '') + (r.garantia ? ' · garantía: ' + esc(r.garantia) : '') + '</span>'
           // contratos por hitos: composición del cobro (bruto directo / indirecto menos el anticipo que descuenta)
           + (r.bruto != null ? '<br><span class="muted">bruto ' + cobM(r.bruto, m) + (r.bruto_directo || r.bruto_indirecto ? ' (directo ' + cobM(r.bruto_directo || 0, m) + ' + indirecto ' + cobM(r.bruto_indirecto || 0, m) + ')' : '')
-             + ' − anticipo ' + cobM(r.descuento_anticipo || 0, m) + '</span>' : ''),
+             + ' − anticipo ' + cobM(r.descuento_anticipo || 0, m) + '</span>' : '')
           + cobroEstadoTxt(r, m),
-        '<b>' + cobM(r.monto, m) + '</b> <span class="badge ' + COB_PLAN_BADGE[r.estado] + '">' + COB_PLAN_EST[r.estado] + '</span>',
+        '<b>' + cobM(r.monto, m) + '</b> <span class="muted" style="font-size:11px">' + cobIvaTxt(r) + '</span> <span class="badge ' + COB_PLAN_BADGE[r.estado] + '">' + COB_PLAN_EST[r.estado] + '</span>'
+          + (cobIvaPctConocido(r) != null ? '<br><span class="muted" style="font-size:11px">con IVA ' + cobM((+r.monto) * (1 + cobIvaPctConocido(r) / 100), m) + '</span>' : ''),
         ed ? cobroAcciones(r) : '')).join('')
       + '<div class="muted" style="font-size:11.5px;margin-top:4px">Lo carga Comercial: montos, fechas y condiciones no se editan acá. Si cambió lo acordado con el cliente, que Comercial actualice el plan (queda registrado con motivo).</div>'
     : (cobFP(c).length ? cobFP(c).map(l => cobLinea(esc(l.concepto || '—'), l.monto != null ? '<b>' + cobM(l.monto, m) + '</b>' : '—')).join('') : '<div class="muted" style="font-size:12.5px;padding:4px 0">Sin forma de pago cargada.</div>');
   const body = '<div class="frow c3">'
       + [['Referencia', esc(c.ref || '—')], ['Cliente', esc(c.razon_social || '—')], ['CUIT', esc(c.cuit || '—')], ['Unidad', COB_UN_LBL[cobUn(c)] || ''],
-         ['Monto base', cobM(c.monto_total, m)], ['Adicionales', cobM(cobAdic(id), m)], ['Total a cobrar', '<b>' + cobM(cobTotal(c), m) + '</b>'],
-         ['Cobrado', '<span style="color:#4f8a53">' + cobM(cobPagado(id), m) + '</span>'], ['Saldo', '<b style="color:' + (cobSaldo(c) > 0 ? '#b3853a' : '#4f8a53') + '">' + cobM(cobSaldo(c), m) + '</b>'],
+         ['Monto base (sin IVA)', cobM(c.monto_total, m)], ['Adicionales (sin IVA)', cobM(cobAdic(id), m)], ['Total a cobrar (sin IVA)', '<b>' + cobM(cobTotal(c), m) + '</b>'],
+         ['Cobrado (neto de IVA)', '<span style="color:#4f8a53">' + cobM(cobPagado(id), m) + '</span>'], ['Saldo (sin IVA)', '<b style="color:' + (cobSaldo(c) > 0 ? '#b3853a' : '#4f8a53') + '">' + cobM(cobSaldo(c), m) + '</b>'],
          ['Factura (ERP)', c.factura_nro ? esc(c.factura_nro) : '<span class="muted">sin cargar</span>'],
          ['Emisión / ageing', c.factura_fecha ? fmtFecha(c.factura_fecha) + ' · ' + (d <= 0 ? 'al día' : d + ' días') : '<span class="muted">cargá la fecha para el ageing</span>'],
          ['Estado', '<span class="badge ' + COB_EST_BADGE[est] + '">' + COB_EST_LBL[est] + '</span>']]
         .map(([l, v]) => '<div class="field" style="margin:0"><label>' + l + '</label><div style="font-size:13px">' + v + '</div></div>').join('') + '</div>'
-    + cobLbl(pl.length ? 'Plan de cobro (de Comercial)' : 'Forma de pago') + planHtml
+    + cobLbl(pl.length ? 'Plan de cobro (de Comercial) · montos sin IVA' : 'Forma de pago · montos sin IVA') + planHtml
     + cobLbl('Adicionales (' + adics.length + ')') + (adics.length ? adics.map(a => cobLinea(esc(a.descripcion || '—'), '<b>' + cobM(a.monto, m) + '</b>', quitar('adicionales', a.id))).join('') : '<div class="muted" style="font-size:12.5px;padding:4px 0">Sin adicionales.</div>')
     + cobLbl('Pagos recibidos (' + pagos.length + ')') + (pagos.length ? pagos.map(p => { const pr = p.cobro_plan_id && COB.plan.find(x => x.id === p.cobro_plan_id), pm = p.moneda || m;
         return cobLinea(fmtFecha(p.fecha) + (p.medio ? ' · ' + esc(p.medio) : '') + (pr ? ' · <b>' + esc(COB_TIPO[pr.tipo] || pr.tipo) + (pr.descripcion ? ' ' + esc(pr.descripcion) : '') + '</b>' : '')
