@@ -6293,7 +6293,7 @@ function fluGrafico(series0, hoy, N, opt){
   if (mx === mn) mx = mn + 1e6;
   // marcas redondas (1, 2, 2,5 o 5 × 10ⁿ) que incluyen el cero
   const paso = (() => { const crudo = (mx - mn) / 5, e = Math.pow(10, Math.floor(Math.log10(crudo))), f = crudo / e; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * e; })();
-  mn = Math.floor(mn / paso) * paso; mx = Math.ceil(mx / paso) * paso;
+  mn = Math.floor(mn / paso) * paso; mx = Math.ceil(mx / paso) * paso; if (mn >= 0) mn = -paso;   // siempre se ve la zona roja bajo el cero
   const X = d => pl + (W - pl - pr) * (d - d0) / Math.max(1, N - d0), Y = v => pt + (Hh - pt - pb) * (mx - v) / (mx - mn), y0 = Y(0);
   let g = '<svg viewBox="0 0 ' + W + ' ' + Hh + '" style="width:100%;height:auto;display:block" role="img" aria-label="Saldo diario de los bancos en pesos">'
     + '<defs><clipPath id="' + id + 'p"><rect x="0" y="0" width="' + W + '" height="' + y0 + '"/></clipPath><clipPath id="' + id + 'n"><rect x="0" y="' + y0 + '" width="' + W + '" height="' + (Hh - y0) + '"/></clipPath></defs>';
@@ -6305,9 +6305,12 @@ function fluGrafico(series0, hoy, N, opt){
   else if (span <= 45) for (let d = d0; d <= N; d += 7) marcas.push(d);
   else for (let k = 0; k <= 24; k++) { const d = fluDia(fluFinMes(fluMasDias(hoy, d0), k), hoy); if (d > d0 && d <= N) marcas.push(d); }
   marcas.forEach(d => { g += '<line x1="' + X(d) + '" x2="' + X(d) + '" y1="' + pt + '" y2="' + (Hh - pb) + '" stroke="#f0ede4"/><text x="' + X(d) + '" y="' + (Hh - 8) + '" font-size="11" text-anchor="middle" fill="#8a8577">' + fluD(fluMasDias(hoy, d)).slice(0, 5) + '</text>'; });
+  // zona por debajo de $ 0: fondo rojo claro siempre (falta de caja); arriba, verde muy suave
+  if (y0 > pt) g += '<rect x="' + pl + '" y="' + pt + '" width="' + (W - pl - pr) + '" height="' + (y0 - pt) + '" fill="#4f8a53" fill-opacity=".05"/>';
+  if (y0 < Hh - pb) g += '<rect x="' + pl + '" y="' + y0 + '" width="' + (W - pl - pr) + '" height="' + (Hh - pb - y0) + '" fill="#b0584f" fill-opacity=".10"/>';
   series.filter(s => s.relleno).forEach(s => { let a = 'M' + X(d0).toFixed(1) + ' ' + y0.toFixed(1); for (let d = d0; d <= N; d++) a += 'L' + X(d).toFixed(1) + ' ' + Y(s.bal[d]).toFixed(1); a += 'L' + X(N).toFixed(1) + ' ' + y0.toFixed(1) + 'Z';
     const op = .24;
-    g += '<path d="' + a + '" fill="#4f8a53" fill-opacity="' + op + '" clip-path="url(#' + id + 'p)"/><path d="' + a + '" fill="#b0584f" fill-opacity="' + (op + .06) + '" clip-path="url(#' + id + 'n)"/>'; });
+    g += '<path d="' + a + '" fill="#4f8a53" fill-opacity="' + op + '" clip-path="url(#' + id + 'p)"/><path d="' + a + '" fill="#b0584f" fill-opacity="' + (op + .16) + '" clip-path="url(#' + id + 'n)"/>'; });
   // el cero: eje marcado (arriba verde = hay plata; abajo rojo = falta de caja)
   g += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y0 + '" y2="' + y0 + '" stroke="#37432c" stroke-width="1.6"/><text x="' + (pl - 6) + '" y="' + (y0 + 4) + '" font-size="11" font-weight="700" text-anchor="end" fill="#37432c">$ 0</text>';
   // las finas primero, la gruesa (consolidado) arriba
@@ -6322,7 +6325,7 @@ function fluGrafico(series0, hoy, N, opt){
       + ' <span class="muted" style="font-size:11.5px">· tocá un nombre para mostrarlo u ocultarlo</span>'
     : series.map(s => '<span style="color:' + s.color + '">━</span> ' + esc(s.nombre)).join(' · ');
   return '<div style="position:relative">' + g + '<div id="' + id + 't" style="position:absolute;display:none;pointer-events:none;background:#fff;border:1px solid var(--line-strong);border-radius:8px;padding:7px 9px;font-size:12px;box-shadow:0 6px 18px rgba(0,0,0,.12);white-space:nowrap;z-index:5"></div></div>'
-    + '<div class="muted" style="font-size:11.5px;margin-top:6px;line-height:2">Eje en millones de pesos ($ 1.000 M = mil millones) · ' + ley + ' · <span style="color:#4f8a53">■</span> positivo · <span style="color:#b0584f">■</span> negativo</div>';
+    + '<div class="muted" style="font-size:11.5px;margin-top:6px;line-height:2">Eje en millones de pesos ($ 1.000 M = mil millones) · ' + ley + ' · <span style="color:#4f8a53">■</span> arriba de $ 0 · <span style="color:#b0584f">■</span> debajo de $ 0 (falta de caja)</div>';
 }
 function fluGraficoEventos(){
   document.querySelectorAll('[data-flugraf]').forEach(rect => {
