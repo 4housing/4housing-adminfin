@@ -1859,14 +1859,20 @@ function cobroEstadoTxt(r, m){
     x.push('factura <b>' + esc(r.factura_nro) + '</b> del ' + fmtFecha(r.factura_fecha) + ' · ' + cobM(r.factura_monto, r.factura_moneda || m) + (r.tc_aplicado ? ' · TC ' + (+r.tc_aplicado).toLocaleString('es-AR') : '')
       + (v ? ' · vence ' + fmtFecha(v) + (r.estado === 'facturado' && v < hoy ? ' <b style="color:#b0584f">(vencida)</b>' : '') : '')); }
   const imp = cobroImputado(r); if (imp > 0) x.push('cobrado ' + cobM(imp, m) + ' de ' + cobM(r.monto, m));
+  if (r.estado === 'cobrado' && imp < (+r.monto) - 0.01) x.push('<b style="color:#b0584f">marcado cobrado pero sin el pago cargado: no suma en los indicadores — usá Registrar cobro</b>');
   return x.length ? '<br><span class="muted">' + x.join(' · ') + '</span>' : '';
 }
 function cobroAcciones(r){
   let h = '';
   if (r.estado === 'pendiente' || r.estado === 'certificado') h += '<button class="btn sm" type="button" data-facturar="' + r.id + '">Facturar</button>';
-  if (r.estado === 'facturado') h += '<button class="btn sm" type="button" data-cobrar="' + r.id + '">Registrar cobro</button>';
+  // facturado o cobrado sin los datos de la factura (marcado antes a mano): se pueden completar
+  else if ((r.estado === 'facturado' || r.estado === 'cobrado') && !r.factura_nro) h += '<button class="btn sm ghost" type="button" data-facturar="' + r.id + '">Cargar factura</button>';
+  // Registrar cobro: facturado, o cobrado sin el pago cargado (los indicadores suman pagos, no estados)
+  if (r.estado === 'facturado' || (r.estado === 'cobrado' && cobroImputado(r) < (+r.monto) - 0.01)) h += '<button class="btn sm" type="button" data-cobrar="' + r.id + '">Registrar cobro</button>';
+  // corrección manual: solo volver a pendiente o anular. Facturado y cobrado se hacen con los botones (para que quede la factura y el pago).
+  const corr = ['pendiente','anulado'].filter(k => k !== r.estado);
   h += '<select data-planest="' + r.id + '" title="Corrección manual del estado" style="padding:4px 4px;border:1px solid var(--line-strong);border-radius:7px;font-size:11px;max-width:92px"><option value="">Estado…</option>'
-    + ['pendiente','facturado','cobrado','anulado'].filter(k => k !== r.estado).map(k => '<option value="' + k + '">' + COB_PLAN_EST[k] + '</option>').join('') + '</select>';
+    + corr.map(k => '<option value="' + k + '">' + COB_PLAN_EST[k] + '</option>').join('') + '</select>';
   return h;
 }
 // Facturar un cobro del plan: N°, fecha, moneda, monto y TC aplicado (si se factura en otra moneda).
@@ -1909,7 +1915,8 @@ function cobFormCobrar(cobId, rid){
       const { error } = await sb.from('pagos').insert({ cobranza_id: cobId, cobro_plan_id: rid, fecha: cobV('cb-f') || null, monto: mt, moneda: pm, tc_cobro: tc, dif_cambio: dif, medio: cobV('cb-md'), notas: cobV('cb-n').trim() || null });
       if (error) throw error;
       const cubierto = cobroImputado(r) + pagoEnMon({ monto: mt, moneda: pm, tc_cobro: tc }, mon);
-      if (cubierto >= (+r.monto) - 0.01) { const { error: e2 } = await sb.rpc('cobro_plan_marcar', { p_id: rid, p_estado: 'cobrado' }); if (e2) throw e2; toast('Cobro registrado: el cobro quedó cobrado'); }
+      if (r.estado === 'cobrado') toast('Pago registrado');
+      else if (cubierto >= (+r.monto) - 0.01) { const { error: e2 } = await sb.rpc('cobro_plan_marcar', { p_id: rid, p_estado: 'cobrado' }); if (e2) throw e2; toast('Cobro registrado: el cobro quedó cobrado'); }
       else toast('Cobro parcial registrado (falta ' + cobM((+r.monto) - cubierto, mon) + ')'); }, cobId);
   const upd = () => { const d = cobDifCambio(r, cobV('cb-m'), cobNum(cobV('cb-mt')), cobNum(cobV('cb-tc'))); document.getElementById('cb-dif').innerHTML = d == null ? '—' : '<b style="color:' + (d >= 0 ? '#4f8a53' : '#b0584f') + '">' + cobM(d, 'ARS') + '</b>'; };
   ['cb-m','cb-mt','cb-tc'].forEach(x => document.getElementById(x).addEventListener('input', upd)); upd();
@@ -2009,6 +2016,7 @@ function cobGuia(){
       + '<li><b>Editar datos</b>: N° y fecha de la factura del ERP (la fecha alimenta el ageing), razón social y CUIT.</li>'
       + '<li>Cada cobro del plan avanza: <b>Pendiente → Certificado · a facturar</b> (lo marca Comercial cuando se cumple el hito, y llega aviso por mail y Teams) <b>→ Facturado → Cobrado</b>.</li>'
       + '<li><b>Facturar</b> (en el detalle, sobre cada cobro): N°, fecha, moneda, monto y <b>TC aplicado</b> si se factura en otra moneda. El vencimiento es la fecha de factura más los días de la condición.</li>'
+      + '<li>Los indicadores suman los <b>pagos registrados</b>, no el estado: un cobro se marca Cobrado registrando el cobro (no a mano). La corrección manual de estado solo permite volver a Pendiente o Anular.</li>'
       + '<li><b>Registrar cobro</b> (sobre un cobro facturado): fecha, monto, moneda y <b>TC del cobro</b>; la <b>diferencia de cambio</b> en pesos (USD cubiertos × (TC cobro − TC factura)) se calcula y se guarda. Si lo cobrado cubre el cobro, queda Cobrado.</li>'
       + '<li>Avisos automáticos por mail y Teams: venta nueva para cobrar, cobro certificado (a facturar), cobro próximo (7 días antes) y plan renegociado por Comercial.</li>'
       + '<li><b>Registrar pago</b> con fecha, monto y medio. El estado de la cobranza (pendiente / parcial / cobrado) se calcula solo con los pagos contra el total.</li>'
