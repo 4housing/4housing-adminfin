@@ -1733,7 +1733,7 @@ function cobRenderLista(){
     const obj = cta[m].base * 0.95, pct = obj > 0 ? Math.round(100 * cta[m].cobMes / obj) : 0;
     return kpi('porcobrar', 'Por cobrar', cta[m].pend, m, cta[m].n + ' cobranza(s)') + kpi('vencido', 'Vencido', cta[m].venc, m, 'facturas con días > 0')
       + kpi('porvencer', 'Por vencer', cta[m].porv, m, 'al día o sin factura')
-      + '<div class="kpi"><div class="kpi-label">Cobrado en el mes · ' + m + ' · sin IVA</div><div class="kpi-value" style="color:' + (obj > 0 && cta[m].cobMes >= obj ? '#4f8a53' : '#b0584f') + '">' + cobM(cta[m].cobMes, m) + '</div><div class="kpi-sub">objetivo 95 % de lo facturado en el mes: ' + cobM(obj, m) + (obj > 0 ? ' · ' + pct + ' %' : '') + '</div></div>';
+      + '<div class="kpi"><div class="kpi-label">Cobrado en el mes · ' + m + ' · sin IVA</div><div class="kpi-value" style="color:#4f8a53">' + cobM(cta[m].cobMes, m) + '</div><div class="kpi-sub">objetivo 95 % de lo facturado en el mes: ' + cobM(obj, m) + (obj > 0 ? ' · ' + pct + ' %' : '') + '</div></div>';
   }).join('');
 
   // Ageing de saldos en la moneda elegida (o la que tiene más cobranzas)
@@ -1808,6 +1808,16 @@ function cobProyHtml(){
 }
 
 // ---------- Detalle de una cobranza ----------
+// Nombre y porcentaje de un cobro, dichos siempre igual: «Certificación 1 — avance 40 % del contrato, menos
+// anticipo → cobra 28 %»; los demás, «— 30 % del contrato». (Los hitos tienen su propia descripción.)
+const cobPct = v => (+v).toLocaleString('es-AR', { maximumFractionDigits:2 }) + ' %';
+function cobCobroNombre(r){ const t = COB_TIPO[r.tipo] || r.tipo, d = String(r.descripcion || '');
+  return d ? (d.toLowerCase().startsWith(t.toLowerCase()) ? d : t + ' · ' + d) : t; }
+function cobCobroPct(r){
+  if (r.bruto != null && !r.hito) { const tot = cobPlanDe(r.cobranza_id).reduce((s, x) => s + (+x.monto || 0), 0);
+    if (tot > 0) return 'avance ' + cobPct(r.bruto / tot * 100) + ' del contrato, menos anticipo → cobra ' + cobPct(r.porcentaje); }
+  return cobPct(r.porcentaje) + ' del contrato';
+}
 // Un cobro del plan en tres renglones: qué es y cuánto (arriba), el detalle (medio) y el IVA y las acciones (abajo).
 // Antes iba todo en una línea y el bloque de la derecha aplastaba el texto contra la izquierda.
 function cobFilaPlan(r, m, ed){
@@ -1817,7 +1827,7 @@ function cobFilaPlan(r, m, ed){
     + (r.bruto != null ? '<br>bruto ' + cobM(r.bruto, m) + (r.bruto_directo || r.bruto_indirecto ? ' (directo ' + cobM(r.bruto_directo || 0, m) + ' + indirecto ' + cobM(r.bruto_indirecto || 0, m) + ')' : '') + ' − anticipo ' + cobM(r.descuento_anticipo || 0, m) : '');
   return '<div style="padding:9px 0;border-bottom:1px dashed var(--line);font-size:12.5px">'
     + '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap">'
-    +   '<div style="min-width:0;flex:1 1 260px"><b>' + esc(COB_TIPO[r.tipo] || r.tipo) + '</b>' + (r.descripcion ? ' · ' + esc(r.descripcion) : '') + ' <span class="muted">— ' + (+r.porcentaje).toLocaleString('es-AR', { maximumFractionDigits:2 }) + ' %</span></div>'
+    +   '<div style="min-width:0;flex:1 1 260px"><b>' + esc(cobCobroNombre(r)) + '</b> <span class="muted">— ' + cobCobroPct(r) + '</span></div>'
     +   '<div style="display:flex;gap:8px;align-items:center;white-space:nowrap"><b>' + cobM(r.monto, m) + '</b><span class="badge ' + COB_PLAN_BADGE[r.estado] + '">' + COB_PLAN_EST[r.estado] + '</span></div>'
     + '</div>'
     + '<div class="muted" style="margin-top:2px;line-height:1.5">' + det + cobroEstadoTxt(r, m).replace(/^<br>/, '<br>') + '</div>'
@@ -2232,6 +2242,7 @@ function cobGuia(){
       + '<li><b>Gestión</b>: bitácora de reclamos, envíos de factura, promesas de pago. Queda firmada con tu usuario.</li>'
       + '<li><b>Imprimir estado de cuenta</b> para mandarle al cliente.</li></ol>')
     + guiaSec('Indicadores', '<ul><li><b>Por cobrar / Vencido / Por vencer</b> por moneda (tocá uno para filtrar). Vencido = factura con días desde la emisión.</li>'
+      + '<li><b>Cómo se lee cada cobro del plan:</b> «Anticipo — 30 % del contrato»; las certificaciones con descuento de anticipo, «Certificación 1 — avance 40 % del contrato, menos anticipo → cobra 28 %» (el avance es lo que se certifica; «cobra» es lo que efectivamente se factura, sin IVA, sobre el total).</li>'
       + '<li><b>Cobrado en el mes</b> contra un objetivo del 95 % de lo facturado en el mes. Es <b>sin IVA</b> y en la moneda de la cobranza: cada pago se pasa con su TC del cobro (un cobro en pesos de una venta en dólares suma en dólares, no los pesos tal cual).</li>'
       + '<li><b>Ageing</b>: saldos por tramo de días desde la emisión; las cobranzas sin fecha de factura no entran.</li>'
       + '<li><b>Proyección de cobros</b>: los cobros del plan que faltan, por mes, con su fecha estimada. Es la entrada de ventas al flujo de fondos. En amarillo, los pendientes con fecha ya pasada.</li></ul>')
