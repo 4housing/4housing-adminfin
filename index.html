@@ -5995,7 +5995,7 @@ iniciar();
    SQL: sql/2026-12-18_flujo_fondos.sql
    ===================================================================================== */
 const FLU = { cargado:false, err:'', tab:'tablero', foto:null, movs:[], ajustes:{}, esc:[], cfg:{ tc_usd:'1650' },
-  plan:[], cobs:{}, pagosPlan:[], planOk:false, horiz:3, escAct:0, fil:{ q:'', banco:'', letra:'', solo:'' }, prog:'' };
+  plan:[], cobs:{}, pagosPlan:[], planOk:false, horiz:3, rango:{ k:'90', desde:'', hasta:'' }, ocultas:[], escAct:0, fil:{ q:'', banco:'', letra:'', solo:'' }, prog:'' };
 const FLU_TABS = [['tablero','Tablero'], ['esc','Escenarios'], ['movs','Movimientos'], ['ayuda','Instructivo']];
 const FLU_CATS = { A:'Cobranzas', B:'Cobranzas proyectadas', C:'Parva Domus', D:'Préstamos', G:'Pago a proveedores', H:'Proveedores proyectados',
   I:'Proveedores sin OC', J:'Sueldos', K:'Cargas sociales', L:'IIBB', M:'IVA', N:'Ganancias', O:'Bienes personales', P:'Seguro UOM',
@@ -6223,7 +6223,7 @@ function fluLoan(L, hoy){
 }
 // Corre la base (s = null) o un escenario: saldo de cada día hasta el horizonte
 function fluCorrer(base, s){
-  const hoy = fluHoy(), fin = fluFinMes(hoy, 7), N = fluDia(fin, hoy), ev = new Float64Array(N + 1);
+  const hoy = fluHoy(), finR = FLU.rango && FLU.rango.k === 'fechas' && FLU.rango.hasta, fin = finR && finR > fluFinMes(hoy, 7) ? finR : fluFinMes(hoy, 7), N = fluDia(fin, hoy), ev = new Float64Array(N + 1);
   const add = (d, v) => { d = Math.max(0, d); if (d <= N) ev[d] += v; };
   let costo = 0, desc = 0, descN = 0;
   const fd = s && s.cheq.fecha ? Math.max(0, fluDia(s.cheq.fecha, hoy)) : -1, tasa = s ? (+s.cheq.tasa || 0) / 100 : 0;
@@ -6273,28 +6273,40 @@ function fluRender(){
 // Gráfico del saldo: la base se rellena en verde (saldo positivo) o rojo (negativo) contra el cero; al pasar el
 // mouse, una línea vertical y un cartel con la fecha y el saldo de cada serie ese día.
 let FLU_GRAF = {}, FLU_GRAF_N = 0;
-function fluGrafico(series, hoy, N){
-  const id = 'flug' + (++FLU_GRAF_N), W = 1000, Hh = 240, pl = 58, pr = 10, pt = 10, pb = 26;
-  let mn = 0, mx = 0; series.forEach(s => { for (let d = 0; d <= N; d++) { mn = Math.min(mn, s.bal[d]); mx = Math.max(mx, s.bal[d]); } });
+// series: [{nombre, bal, color, ancho?, dash?, relleno?}] · d0..N: días desde hoy que se muestran · leyenda: con oculta/mostrar
+function fluGrafico(series0, hoy, N, opt){
+  opt = opt || {}; const d0 = Math.max(0, Math.min(opt.d0 || 0, N - 1));
+  const ocultas = new Set(opt.leyenda ? FLU.ocultas : []), series = series0.filter(s => !ocultas.has(s.nombre));
+  const id = 'flug' + (++FLU_GRAF_N), W = 1000, Hh = 260, pl = 58, pr = 10, pt = 10, pb = 26;
+  let mn = 0, mx = 0; series.forEach(s => { for (let d = d0; d <= N; d++) { mn = Math.min(mn, s.bal[d]); mx = Math.max(mx, s.bal[d]); } });
   if (mx === mn) mx = mn + 1;
-  const X = d => pl + (W - pl - pr) * d / N, Y = v => pt + (Hh - pt - pb) * (mx - v) / (mx - mn), y0 = Y(0);
+  const X = d => pl + (W - pl - pr) * (d - d0) / Math.max(1, N - d0), Y = v => pt + (Hh - pt - pb) * (mx - v) / (mx - mn), y0 = Y(0);
   let g = '<svg viewBox="0 0 ' + W + ' ' + Hh + '" style="width:100%;height:auto;display:block" role="img" aria-label="Saldo diario de los bancos en pesos">'
     + '<defs><clipPath id="' + id + 'p"><rect x="0" y="0" width="' + W + '" height="' + y0 + '"/></clipPath><clipPath id="' + id + 'n"><rect x="0" y="' + y0 + '" width="' + W + '" height="' + (Hh - y0) + '"/></clipPath></defs>';
   for (let k = 0; k <= 4; k++) { const v = mn + (mx - mn) * k / 4; g += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" stroke="#e6e2d6"/><text x="' + (pl - 6) + '" y="' + (Y(v) + 4) + '" font-size="11" text-anchor="end" fill="#8a8577">' + (v / 1e6).toLocaleString('es-AR', { maximumFractionDigits:0 }) + '</text>'; }
-  for (let k = 1; k <= 7; k++) { const f = fluFinMes(hoy, k - 1), d = fluDia(f, hoy); if (d > 0 && d <= N) g += '<line x1="' + X(d) + '" x2="' + X(d) + '" y1="' + pt + '" y2="' + (Hh - pb) + '" stroke="#f0ede4"/><text x="' + X(d) + '" y="' + (Hh - 8) + '" font-size="11" text-anchor="middle" fill="#8a8577">' + fluD(f).slice(0, 5) + '</text>'; }
-  // relleno de la primera serie (la base) entre la curva y el cero
-  { const s = series[0]; let a = 'M' + X(0).toFixed(1) + ' ' + y0.toFixed(1); for (let d = 0; d <= N; d++) a += 'L' + X(d).toFixed(1) + ' ' + Y(s.bal[d]).toFixed(1); a += 'L' + X(N).toFixed(1) + ' ' + y0.toFixed(1) + 'Z';
-    const op = series.length > 1 ? .10 : .22;
-    g += '<path d="' + a + '" fill="#4f8a53" fill-opacity="' + op + '" clip-path="url(#' + id + 'p)"/><path d="' + a + '" fill="#b0584f" fill-opacity="' + (op + .06) + '" clip-path="url(#' + id + 'n)"/>'; }
+  // marcas del eje: días (hasta 16), semanas (hasta ~6 semanas) o fin de mes
+  const span = N - d0, marcas = [];
+  if (span <= 16) for (let d = d0; d <= N; d++) marcas.push(d);
+  else if (span <= 45) for (let d = d0; d <= N; d += 7) marcas.push(d);
+  else for (let k = 0; k <= 24; k++) { const d = fluDia(fluFinMes(fluMasDias(hoy, d0), k), hoy); if (d > d0 && d <= N) marcas.push(d); }
+  marcas.forEach(d => { g += '<line x1="' + X(d) + '" x2="' + X(d) + '" y1="' + pt + '" y2="' + (Hh - pb) + '" stroke="#f0ede4"/><text x="' + X(d) + '" y="' + (Hh - 8) + '" font-size="11" text-anchor="middle" fill="#8a8577">' + fluD(fluMasDias(hoy, d)).slice(0, 5) + '</text>'; });
+  series.filter(s => s.relleno).forEach(s => { let a = 'M' + X(d0).toFixed(1) + ' ' + y0.toFixed(1); for (let d = d0; d <= N; d++) a += 'L' + X(d).toFixed(1) + ' ' + Y(s.bal[d]).toFixed(1); a += 'L' + X(N).toFixed(1) + ' ' + y0.toFixed(1) + 'Z';
+    const op = series.length > 1 ? .13 : .22;
+    g += '<path d="' + a + '" fill="#4f8a53" fill-opacity="' + op + '" clip-path="url(#' + id + 'p)"/><path d="' + a + '" fill="#b0584f" fill-opacity="' + (op + .06) + '" clip-path="url(#' + id + 'n)"/>'; });
   g += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y0 + '" y2="' + y0 + '" stroke="' + (mn < 0 ? '#b0584f' : '#cfc9b8') + '" stroke-width="1.2"/>';
-  series.forEach(s => { let p = ''; for (let d = 0; d <= N; d++) p += (d ? 'L' : 'M') + X(d).toFixed(1) + ' ' + Y(s.bal[d]).toFixed(1);
-    g += '<path d="' + p + '" fill="none" stroke="' + s.color + '" stroke-width="2"' + (s.dash ? ' stroke-dasharray="6 4"' : '') + '/>'; });
+  // las finas primero, la gruesa (consolidado) arriba
+  series.map((s, i) => [s, i]).sort((a, b) => (a[0].ancho || 2) - (b[0].ancho || 2)).forEach(([s]) => { let p = ''; for (let d = d0; d <= N; d++) p += (d > d0 ? 'L' : 'M') + X(d).toFixed(1) + ' ' + Y(s.bal[d]).toFixed(1);
+    g += '<path d="' + p + '" fill="none" stroke="' + s.color + '" stroke-width="' + (s.ancho || 2) + '"' + (s.dash ? ' stroke-dasharray="6 4"' : '') + ' stroke-linejoin="round"/>'; });
   g += '<line id="' + id + 'v" x1="0" x2="0" y1="' + pt + '" y2="' + (Hh - pb) + '" stroke="#37432c" stroke-width="1" stroke-dasharray="3 3" visibility="hidden"/>'
-    + series.map((s, i) => '<circle id="' + id + 'c' + i + '" r="4" fill="#fff" stroke="' + s.color + '" stroke-width="2" visibility="hidden"/>').join('')
+    + series.map((s, i) => '<circle id="' + id + 'c' + i + '" r="' + ((s.ancho || 2) > 2 ? 4.5 : 3) + '" fill="#fff" stroke="' + s.color + '" stroke-width="2" visibility="hidden"/>').join('')
     + '<rect data-flugraf="' + id + '" x="' + pl + '" y="' + pt + '" width="' + (W - pl - pr) + '" height="' + (Hh - pt - pb) + '" fill="transparent" style="cursor:crosshair"/></svg>';
-  FLU_GRAF[id] = { series, hoy, N, W, pl, pr, X, Y };
+  FLU_GRAF[id] = { series, hoy, d0, N, W, pl, pr, X, Y };
+  const ley = opt.leyenda
+    ? series0.map(s => '<button type="button" data-fluley="' + esc(s.nombre) + '" style="border:1px solid var(--line);background:' + (ocultas.has(s.nombre) ? 'transparent' : '#fff') + ';border-radius:14px;padding:2px 9px;font-size:11.5px;cursor:pointer;opacity:' + (ocultas.has(s.nombre) ? .45 : 1) + '"><span style="color:' + s.color + ';font-weight:700">' + ((s.ancho || 2) > 2 ? '━━' : '━') + '</span> ' + esc(s.nombre) + '</button>').join(' ')
+      + ' <span class="muted" style="font-size:11.5px">· tocá un nombre para mostrarlo u ocultarlo</span>'
+    : series.map(s => '<span style="color:' + s.color + '">━</span> ' + esc(s.nombre)).join(' · ');
   return '<div style="position:relative">' + g + '<div id="' + id + 't" style="position:absolute;display:none;pointer-events:none;background:#fff;border:1px solid var(--line-strong);border-radius:8px;padding:7px 9px;font-size:12px;box-shadow:0 6px 18px rgba(0,0,0,.12);white-space:nowrap;z-index:5"></div></div>'
-    + '<div class="muted" style="font-size:11.5px;margin-top:4px">Millones de pesos · ' + series.map(s => '<span style="color:' + s.color + '">━</span> ' + esc(s.nombre)).join(' · ') + ' · <span style="color:#4f8a53">■</span> saldo positivo · <span style="color:#b0584f">■</span> negativo · pasá el mouse para ver los valores</div>';
+    + '<div class="muted" style="font-size:11.5px;margin-top:6px;line-height:2">Millones de pesos · ' + ley + ' · <span style="color:#4f8a53">■</span> positivo · <span style="color:#b0584f">■</span> negativo</div>';
 }
 function fluGraficoEventos(){
   document.querySelectorAll('[data-flugraf]').forEach(rect => {
@@ -6302,11 +6314,11 @@ function fluGraficoEventos(){
     const svg = rect.ownerSVGElement, tip = document.getElementById(id + 't'), vl = document.getElementById(id + 'v');
     const mover = ev => {
       const b = svg.getBoundingClientRect(), xv = (ev.clientX - b.left) / b.width * G.W;
-      const d = Math.max(0, Math.min(G.N, Math.round((xv - G.pl) / (G.W - G.pl - G.pr) * G.N))), x = G.X(d);
+      const d = Math.max(G.d0, Math.min(G.N, G.d0 + Math.round((xv - G.pl) / (G.W - G.pl - G.pr) * (G.N - G.d0)))), x = G.X(d);
       vl.setAttribute('x1', x); vl.setAttribute('x2', x); vl.setAttribute('visibility', 'visible');
       G.series.forEach((s, i) => { const c = document.getElementById(id + 'c' + i); c.setAttribute('cx', x); c.setAttribute('cy', G.Y(s.bal[d])); c.setAttribute('visibility', 'visible'); });
       const f = fluMasDias(G.hoy, d);
-      tip.innerHTML = '<b>' + fluD(f) + '</b>' + G.series.map(s => '<div><span style="color:' + s.color + '">━</span> ' + esc(s.nombre) + ': <b style="color:' + (s.bal[d] < 0 ? '#b0584f' : '#37432c') + '">' + fluM(s.bal[d]) + '</b></div>').join('');
+      tip.innerHTML = '<b>' + fluD(f) + '</b>' + G.series.map(s => '<div' + ((s.ancho || 2) > 2 ? ' style="font-weight:700;border-bottom:1px solid var(--line);padding-bottom:2px;margin-bottom:2px"' : '') + '><span style="color:' + s.color + '">━</span> ' + esc(s.nombre) + ': <b style="color:' + (s.bal[d] < 0 ? '#b0584f' : '#37432c') + '">' + fluM(s.bal[d]) + '</b></div>').join('');
       tip.style.display = 'block';
       const px = x / G.W * b.width, w = tip.offsetWidth;
       tip.style.left = Math.max(0, Math.min(b.width - w, px + (px > b.width / 2 ? -w - 12 : 12))) + 'px'; tip.style.top = '8px';
@@ -6316,38 +6328,62 @@ function fluGraficoEventos(){
     rect.addEventListener('touchmove', e => { if (e.touches[0]) mover(e.touches[0]); }, { passive: true }); rect.addEventListener('touchend', salir);
   });
 }
+const FLU_RANGOS = [['7', '7 días'], ['15', '15 días'], ['30', '30 días'], ['90', '3 meses'], ['180', '6 meses'], ['fechas', 'Elegir fechas']];
+const FLU_BCOL = ['#1f6fb2', '#c0392b', '#8e44ad', '#d68910', '#16a085', '#5d6d7e', '#b03a8c', '#2e86c1'];
+// período elegido → días desde hoy [d0, d1]
+function fluRango(hoy, N){
+  const r = FLU.rango || { k:'90' };
+  if (r.k === 'fechas' && r.hasta) { const d0 = Math.max(0, r.desde ? fluDia(r.desde, hoy) : 0), d1 = Math.min(N, fluDia(r.hasta, hoy));
+    if (d1 > d0) return { d0, d1, txt: 'del ' + fluD(fluMasDias(hoy, d0)) + ' al ' + fluD(fluMasDias(hoy, d1)) }; }
+  const k = r.k === 'fechas' ? 90 : (+r.k || 90), d1 = Math.min(N, k);
+  return { d0: 0, d1, txt: 'próximos ' + (FLU_RANGOS.find(x => x[0] === String(k)) || [0, k + ' días'])[1] + ' (al ' + fluD(fluMasDias(hoy, d1)) + ')' };
+}
 function fluTableroHtml(){
-  const base = fluBase(), R = fluCorrer(base, null), hoy = R.hoy, h3 = fluFinMes(hoy, 3), h6 = fluFinMes(hoy, 6);
-  const p3 = R.peor(h3), p6 = R.peor(h6), Nh = fluDia(FLU.horiz === 6 ? h6 : h3, hoy);
+  const base = fluBase(), R = fluCorrer(base, null), hoy = R.hoy, rg = fluRango(hoy, R.N), D0 = rg.d0, Nh = rg.d1;
   const ent = (desde, hasta) => base.ev.filter(e => e.efecto > 0 && e.dia >= desde && e.dia <= hasta).reduce((s, e) => s + e.efecto, 0);
   const sal = (desde, hasta) => base.ev.filter(e => e.efecto < 0 && e.dia >= desde && e.dia <= hasta).reduce((s, e) => s + e.efecto, 0);
-  const ventas = base.ev.filter(e => e.plan && e.dia <= 90).reduce((s, e) => s + e.efecto, 0);
+  let mn = Infinity, md = D0; for (let d = D0; d <= Nh; d++) if (R.bal[d] < mn) { mn = R.bal[d]; md = d; }
+  const falta = Math.max(0, -mn), ventas = base.ev.filter(e => e.plan && e.dia >= D0 && e.dia <= Nh).reduce((s, e) => s + e.efecto, 0);
   const kpi = (l, v, sub, mal) => '<div class="kpi"><div class="kpi-label">' + l + '</div><div class="kpi-value" style="' + (mal ? 'color:#b0584f' : '') + '">' + v + '</div><div class="kpi-sub">' + sub + '</div></div>';
-  let h = '<div class="kpi-grid">'
+  let h = '<div class="card" style="padding:10px 14px;margin-bottom:12px;display:flex;gap:6px;flex-wrap:wrap;align-items:center"><b style="font-size:13px;margin-right:4px">Período</b>'
+    + FLU_RANGOS.map(([k, l]) => '<button class="btn sm' + (FLU.rango.k === k ? '' : ' ghost') + '" type="button" data-flurg="' + k + '">' + l + '</button>').join('')
+    + (FLU.rango.k === 'fechas' ? ' <span style="font-size:12.5px">desde <input type="date" id="flu-rd" value="' + esc(FLU.rango.desde || hoy) + '" min="' + hoy + '" style="padding:4px 6px;border:1px solid var(--line-strong);border-radius:7px"> hasta <input type="date" id="flu-rh" value="' + esc(FLU.rango.hasta || fluMasDias(hoy, 60)) + '" min="' + hoy + '" style="padding:4px 6px;border:1px solid var(--line-strong);border-radius:7px"></span>' : '')
+    + '<span class="muted" style="font-size:12px;margin-left:auto">' + rg.txt + '</span></div>';
+  h += '<div class="kpi-grid">'
     + kpi('Saldo hoy · bancos en pesos', fluM(fluSaldoIni()), 'suma del saldo de la fila HOY de cada conciliación')
-    + kpi('Falta de caja hasta ' + fluD(h3), fluM(p3.falta), p3.falta ? 'peor día: ' + fluD(fluMasDias(hoy, p3.dia)) : 'no hay faltante', p3.falta > 0)
-    + kpi('Falta de caja hasta ' + fluD(h6), fluM(p6.falta), p6.falta ? 'peor día: ' + fluD(fluMasDias(hoy, p6.dia)) : 'no hay faltante', p6.falta > 0)
-    + kpi('Cobros de ventas (plan) · 90 días', fluM(ventas), FLU.planOk ? 'con IVA, en pesos a TC ' + esc(FLU.cfg.tc_usd) : 'sin acceso a Cobranzas')
+    + kpi('Falta de caja en el período', fluM(falta), falta ? 'peor día: ' + fluD(fluMasDias(hoy, md)) + ' (' + fluM(mn) + ')' : 'no hay faltante', falta > 0)
+    + kpi('Saldo al final del período', fluM(R.bal[Nh]), 'al ' + fluD(fluMasDias(hoy, Nh)), R.bal[Nh] < 0)
+    + kpi('Cobros de ventas (plan) en el período', fluM(ventas), FLU.planOk ? 'con IVA, en pesos a TC ' + esc(FLU.cfg.tc_usd) : 'sin acceso a Cobranzas')
     + '</div>';
-  h += '<div class="card" style="padding:14px;margin-bottom:12px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:8px"><b>Saldo día por día · bancos en pesos juntos</b><span><button class="btn sm' + (FLU.horiz === 3 ? '' : ' ghost') + '" type="button" data-fluh="3">Hasta ' + fluD(h3) + '</button> <button class="btn sm' + (FLU.horiz === 6 ? '' : ' ghost') + '" type="button" data-fluh="6">Hasta ' + fluD(h6) + '</button></span></div>'
-    + fluGrafico([{ nombre: 'Flujo base', bal: R.bal, color: '#5f7a4e' }], hoy, Nh) + '</div>';
+  // una serie por banco (saldo de HOY + sus movimientos) y la consolidada
+  const nombres = ((FLU.foto && FLU.foto.bancos) || []).filter(b => b.moneda === 'ARS').map(b => b.banco);
+  if (base.ev.some(e => e.plan)) nombres.push('VENTAS (PLAN)');
+  const series = [{ nombre: 'Consolidado', bal: R.bal, color: '#37432c', ancho: 3.2, relleno: true }].concat(nombres.map((nb, i) => {
+    const ev = new Float64Array(R.N + 1); base.ev.filter(e => e.banco === nb).forEach(e => { if (e.dia <= R.N) ev[e.dia] += e.efecto; });
+    const b0 = (((FLU.foto && FLU.foto.bancos) || []).find(b => b.banco === nb) || {}).saldo_hoy || 0;
+    const bal = new Float64Array(R.N + 1); let acc = +b0; for (let d = 0; d <= R.N; d++) { acc += ev[d]; bal[d] = acc; }
+    return { nombre: nb === 'VENTAS (PLAN)' ? 'Ventas (plan de cobro)' : nb.split(' ').map(w => w.length <= 4 ? w : w.charAt(0) + w.slice(1).toLowerCase()).join(' '), bal, color: FLU_BCOL[i % FLU_BCOL.length], ancho: 1.6 };
+  }));
+  h += '<div class="card" style="padding:14px;margin-bottom:12px"><div style="margin-bottom:8px"><b>Saldo día por día · consolidado y por banco</b></div>'
+    + fluGrafico(series, hoy, Nh, { d0: D0, leyenda: true })
+    + '<div class="muted" style="font-size:11.5px;margin-top:4px">Por banco no se cuentan las transferencias entre cuentas (se compensan en el consolidado): cada línea muestra lo que paga y cobra ese banco, no su saldo real.</div></div>';
   // semanas
-  const sem = []; for (let d0 = 0; d0 <= Nh; d0 += 7) { const d1 = Math.min(Nh, d0 + 6); let mn = Infinity; for (let d = d0; d <= d1; d++) mn = Math.min(mn, R.bal[d]); sem.push({ d0, d1, mn, e: ent(d0, d1), s: sal(d0, d1) }); }
+  const sem = []; for (let d0 = D0; d0 <= Nh; d0 += 7) { const d1 = Math.min(Nh, d0 + 6); let mn = Infinity; for (let d = d0; d <= d1; d++) mn = Math.min(mn, R.bal[d]); sem.push({ d0, d1, mn, e: ent(d0, d1), s: sal(d0, d1) }); }
   h += '<div class="grid2" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:12px">';
   h += '<div class="card"><div class="card-h"><h3>Falta por semana</h3></div><div class="tbl-hscroll"><table class="grid"><thead><tr><th>Semana</th><th class="r">Entradas</th><th class="r">Salidas</th><th class="r">Peor saldo</th></tr></thead><tbody>'
     + sem.map(w => '<tr><td>' + fluD(fluMasDias(hoy, w.d0)) + ' al ' + fluD(fluMasDias(hoy, w.d1)) + '</td><td class="r">' + fluM(w.e) + '</td><td class="r">' + fluM(w.s) + '</td><td class="r" style="' + (w.mn < 0 ? 'color:#b0584f;font-weight:700' : '') + '">' + fluM(w.mn) + '</td></tr>').join('') + '</tbody></table></div></div>';
   // por banco
   const bancos = {}; ((FLU.foto && FLU.foto.bancos) || []).filter(b => b.moneda === 'ARS').forEach(b => { bancos[b.banco] = { saldo: +b.saldo_hoy || 0, e: 0, s: 0 }; });
-  base.ev.filter(e => e.dia <= Nh).forEach(e => { const k = e.banco; bancos[k] = bancos[k] || { saldo: 0, e: 0, s: 0 }; if (e.efecto > 0) bancos[k].e += e.efecto; else bancos[k].s += e.efecto; });
+  base.ev.filter(e => e.dia >= D0 && e.dia <= Nh).forEach(e => { const k = e.banco; bancos[k] = bancos[k] || { saldo: 0, e: 0, s: 0 }; if (e.efecto > 0) bancos[k].e += e.efecto; else bancos[k].s += e.efecto; });
   h += '<div class="card"><div class="card-h"><h3>Por banco hasta ' + fluD(fluMasDias(hoy, Nh)) + '</h3></div><div class="tbl-hscroll"><table class="grid"><thead><tr><th>Banco</th><th class="r">Saldo hoy</th><th class="r">Entradas</th><th class="r">Salidas</th><th class="r">Saldo final</th></tr></thead><tbody>'
     + Object.entries(bancos).map(([k, b]) => '<tr><td>' + esc(k) + '</td><td class="r">' + fluM(b.saldo) + '</td><td class="r">' + fluM(b.e) + '</td><td class="r">' + fluM(b.s) + '</td><td class="r"><b>' + fluM(b.saldo + b.e + b.s) + '</b></td></tr>').join('')
     + '</tbody></table></div><div class="muted" style="font-size:11.5px;padding:8px 14px">Sin transferencias entre cuentas ni FCI: por eso el saldo final de cada banco no es el del Excel; el total sí.</div></div>';
   // pagos grandes 30 días
-  const pagos = base.ev.filter(e => e.efecto < 0 && e.dia <= 30).sort((a, b) => a.efecto - b.efecto).slice(0, 20);
-  h += '<div class="card"><div class="card-h"><h3>Pagos más grandes · próximos 30 días</h3></div><div class="tbl-hscroll"><table class="grid"><thead><tr><th>Fecha</th><th>Banco</th><th>Pago</th><th class="r">Importe</th></tr></thead><tbody>'
+  const pagos = base.ev.filter(e => e.efecto < 0 && e.dia >= D0 && e.dia <= Nh).sort((a, b) => a.efecto - b.efecto).slice(0, 20);
+  h += '<div class="card"><div class="card-h"><h3>Pagos más grandes del período</h3></div><div class="tbl-hscroll"><table class="grid"><thead><tr><th>Fecha</th><th>Banco</th><th>Pago</th><th class="r">Importe</th></tr></thead><tbody>'
     + pagos.map(e => '<tr><td>' + fluD(e.fecha) + (e.atrasado ? ' <span class="badge b-rojo">atrasado</span>' : '') + '</td><td>' + esc(e.banco) + '</td><td><span class="muted">' + esc(e.letra) + '</span> ' + esc(e.nombre || e.detalle).slice(0, 40) + '<div class="muted" style="font-size:11px">' + esc(e.detalle).slice(0, 60) + '</div></td><td class="r">' + fluM(e.efecto) + '</td></tr>').join('') + '</tbody></table></div></div>';
   // ventas: plan y reemplazados
-  const pv = base.ev.filter(e => e.plan).sort((a, b) => a.dia - b.dia);
+  const pv = base.ev.filter(e => e.plan && e.dia <= Nh).sort((a, b) => a.dia - b.dia);
   h += '<div class="card"><div class="card-h"><h3>Cobros de ventas desde el plan de cobro</h3></div>'
     + (FLU.planOk ? '<div class="tbl-hscroll"><table class="grid"><thead><tr><th>Fecha</th><th>Cobro</th><th class="r">En pesos</th></tr></thead><tbody>'
       + (pv.length ? pv.map(e => '<tr><td>' + fluD(e.fecha) + (e.atrasado ? ' <span class="badge b-rojo">atrasado</span>' : '') + '</td><td>' + esc(e.nombre) + '<div class="muted" style="font-size:11px">' + esc(e.detalle) + '</div></td><td class="r">' + fluM(e.efecto) + '</td></tr>').join('') : '<tr><td colspan="3" class="muted">Sin cobros pendientes en los planes.</td></tr>')
@@ -6373,7 +6409,7 @@ function fluEscHtml(){
   const p = R0 => R0.peor(h3);
   h += '<div class="kpi-grid"><div class="kpi"><div class="kpi-label">Flujo base</div><div class="kpi-value"' + (p(RB).falta ? ' style="color:#b0584f"' : '') + '>' + fluM(p(RB).falta) + '</div><div class="kpi-sub">falta de caja máxima hasta ' + fluD(h3) + '</div></div>'
     + act.map(i => { const d = p(RB).falta - p(RS[i]).falta; return '<div class="kpi" style="border-color:' + FLU_COL[i + 1] + '"><div class="kpi-label">' + esc(FLU.esc[i].nombre) + '</div><div class="kpi-value"' + (p(RS[i]).falta ? ' style="color:#b0584f"' : '') + '>' + fluM(p(RS[i]).falta) + '</div><div class="kpi-sub">' + (Math.abs(d) < 5e4 ? 'igual que la base' : (d > 0 ? 'baja la falta ' : 'sube la falta ') + fluM(Math.abs(d))) + '</div></div>'; }).join('') + '</div>';
-  h += '<div class="card" style="padding:14px;margin-bottom:12px">' + fluGrafico([{ nombre: 'Flujo base', bal: RB.bal, color: FLU_COL[0], dash: true }].concat(act.map(i => ({ nombre: FLU.esc[i].nombre, bal: RS[i].bal, color: FLU_COL[i + 1] }))), hoy, N3) + '</div>';
+  h += '<div class="card" style="padding:14px;margin-bottom:12px">' + fluGrafico([{ nombre: 'Flujo base', bal: RB.bal, color: FLU_COL[0], dash: true, relleno: true }].concat(act.map(i => ({ nombre: FLU.esc[i].nombre, bal: RS[i].bal, color: FLU_COL[i + 1] }))), hoy, N3) + '</div>';
   // controles del escenario activo
   const cats = FLU_DIFERIBLES.map(k => '<label style="font-size:12px;margin-right:10px;white-space:nowrap"><input type="checkbox" data-flucat="' + k + '"' + (s.rule.cats[k] ? ' checked' : '') + (ed ? '' : ' disabled') + '> <b>' + k + '</b> ' + FLU_CATS[k] + '</label>').join('');
   const lim = fluDia(h3, hoy);
@@ -6448,10 +6484,15 @@ function fluFormAjuste(clave){
     FLU.ajustes[clave] = fila; toast('Corrección guardada'); fin(); });
 }
 
+// Período y líneas ocultas: se recuerdan en este navegador (comodidad de cada uno).
+function fluGuardarVista(){ try { localStorage.setItem('adminfin_flujo_vista', JSON.stringify({ rango: FLU.rango, ocultas: FLU.ocultas })); } catch (e) {} }
+try { const v = JSON.parse(localStorage.getItem('adminfin_flujo_vista') || 'null'); if (v) { if (v.rango) FLU.rango = Object.assign({ k:'90', desde:'', hasta:'' }, v.rango); if (Array.isArray(v.ocultas)) FLU.ocultas = v.ocultas; } } catch (e) {}
 function fluEventos(){
   fluGraficoEventos();
   document.querySelectorAll('[data-flutab]').forEach(b => b.addEventListener('click', () => { FLU.tab = b.dataset.flutab; fluRender(); }));
-  document.querySelectorAll('[data-fluh]').forEach(b => b.addEventListener('click', () => { FLU.horiz = +b.dataset.fluh; fluRender(); }));
+  document.querySelectorAll('[data-flurg]').forEach(b => b.addEventListener('click', () => { FLU.rango.k = b.dataset.flurg; fluGuardarVista(); fluRender(); }));
+  ['flu-rd', 'flu-rh'].forEach(id => { const el = document.getElementById(id); if (el) el.addEventListener('change', () => { FLU.rango[id === 'flu-rd' ? 'desde' : 'hasta'] = el.value; fluGuardarVista(); fluRender(); }); });
+  document.querySelectorAll('[data-fluley]').forEach(b => b.addEventListener('click', () => { const n = b.dataset.fluley, o = new Set(FLU.ocultas); o.has(n) ? o.delete(n) : o.add(n); FLU.ocultas = [...o]; fluGuardarVista(); fluRender(); }));
   const tc = document.getElementById('flu-tc'); if (tc) tc.addEventListener('change', async () => { FLU.cfg.tc_usd = tc.value.trim();
     const { error } = await sb.from('flujo_config').upsert({ clave: 'tc_usd', valor: FLU.cfg.tc_usd }); if (error) toast('No se guardó el TC: ' + error.message); fluRender(); });
   const correr = async fn => { const b = document.getElementById('flu-sp'); if (b) b.disabled = true;
@@ -6493,7 +6534,9 @@ function fluGuia(){
     + '<li>No se cuentan las <b>E-</b> (transferencias entre cuentas, FCI, plazo fijo, atesoramiento): se compensan entre bancos.</li>'
     + '<li>Lo proyectado con fecha ya pasada se cuenta <b>hoy</b> (aparece como atrasado).</li>'
     + '<li>Solo suman los <b>bancos en pesos</b>. Las cuentas en dólares y Santander UY se muestran arriba, aparte. Santander UY tiene formato de extracto (FECHA, IMPORTE, SALDO): se toma el saldo a hoy de cada hoja.</li></ul>'
-    + '<h4>Gráfico</h4><ul><li>Verde: saldo positivo; rojo: negativo (falta de caja). Pasando el mouse se ve la fecha y el saldo de ese día (y el de cada escenario).</li></ul>'
+    + '<h4>Tablero y gráfico</h4><ul><li><b>Período</b>: 7, 15 o 30 días, 3 o 6 meses, o <b>Elegir fechas</b> (desde / hasta). Los indicadores, el gráfico y las tablas siguen el período.</li>'
+    + '<li>El gráfico muestra el <b>consolidado</b> (línea gruesa, relleno verde si el saldo es positivo y rojo si es negativo) y una línea por <b>banco</b> y otra para las <b>ventas del plan de cobro</b>. Tocando un nombre de la leyenda se muestra u oculta su línea. Pasando el mouse se ve la fecha y el saldo de cada línea.</li>'
+    + '<li>Las líneas por banco no cuentan las transferencias entre cuentas (en el consolidado se compensan): muestran lo que paga y cobra cada banco, no su saldo real.</li></ul>'
     + '<h4>Ventas desde el plan de cobro</h4><ul>'
     + '<li>Los cobros pendientes del <b>plan de cobro</b> (sección Cobranzas) entran al flujo <b>con IVA</b>, pasados a pesos con el <b>TC</b> de arriba, en su fecha estimada o, si ya están facturados, en el vencimiento de la factura.</li>'
     + '<li>Esos cobros <b>reemplazan</b> a los cobros proyectados de los Excel del mismo cliente (por CUIT) o del mismo proyecto (número en IF/CC, OC/PE o detalle), para no contarlos dos veces. En Movimientos figuran como «reemplazado».</li>'
