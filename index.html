@@ -1803,8 +1803,26 @@ function cobProyHtml(){
 }
 
 // ---------- Detalle de una cobranza ----------
+// Un cobro del plan en tres renglones: qué es y cuánto (arriba), el detalle (medio) y el IVA y las acciones (abajo).
+// Antes iba todo en una línea y el bloque de la derecha aplastaba el texto contra la izquierda.
+function cobFilaPlan(r, m, ed){
+  const ivaP = cobIvaPctConocido(r);
+  const det = fmtFecha(r.fecha_estimada) + ' · ' + (r.condicion === 'contado' ? 'contado' : 'a ' + r.dias + ' días de factura') + ' · factura ' + esc(cobEntNom(r.entidad_id))
+    + (r.tc_criterio ? ' · TC: ' + esc(r.tc_criterio) : '') + (r.garantia ? ' · garantía: ' + esc(r.garantia) : '')
+    + (r.bruto != null ? '<br>bruto ' + cobM(r.bruto, m) + (r.bruto_directo || r.bruto_indirecto ? ' (directo ' + cobM(r.bruto_directo || 0, m) + ' + indirecto ' + cobM(r.bruto_indirecto || 0, m) + ')' : '') + ' − anticipo ' + cobM(r.descuento_anticipo || 0, m) : '');
+  return '<div style="padding:9px 0;border-bottom:1px dashed var(--line);font-size:12.5px">'
+    + '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap">'
+    +   '<div style="min-width:0;flex:1 1 260px"><b>' + esc(COB_TIPO[r.tipo] || r.tipo) + '</b>' + (r.descripcion ? ' · ' + esc(r.descripcion) : '') + ' <span class="muted">— ' + (+r.porcentaje).toLocaleString('es-AR', { maximumFractionDigits:2 }) + ' %</span></div>'
+    +   '<div style="display:flex;gap:8px;align-items:center;white-space:nowrap"><b>' + cobM(r.monto, m) + '</b><span class="badge ' + COB_PLAN_BADGE[r.estado] + '">' + COB_PLAN_EST[r.estado] + '</span></div>'
+    + '</div>'
+    + '<div class="muted" style="margin-top:2px;line-height:1.5">' + det + cobroEstadoTxt(r, m).replace(/^<br>/, '<br>') + '</div>'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px">'
+    +   '<span class="muted" style="font-size:11.5px">' + cobIvaTxt(r) + (ivaP != null ? ' · con IVA ' + cobM((+r.monto) * (1 + ivaP / 100), m) : '') + '</span>'
+    +   (ed ? '<span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end">' + cobroAcciones(r) + '</span>' : '')
+    + '</div></div>';
+}
 const cobLbl = t => '<div style="font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:700;margin-top:16px">' + t + '</div>';
-const cobLinea = (izq, der, acc) => '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:5px 0;border-bottom:1px dashed var(--line);font-size:12.5px"><div style="min-width:0">' + izq + '</div><div style="display:flex;gap:8px;align-items:center;white-space:nowrap">' + der + (acc || '') + '</div></div>';
+const cobLinea = (izq, der, acc) => '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:5px 0;border-bottom:1px dashed var(--line);font-size:12.5px;flex-wrap:wrap"><div style="min-width:0;flex:1 1 280px">' + izq + '</div><div style="display:flex;gap:8px;align-items:center;white-space:nowrap">' + der + (acc || '') + '</div></div>';
 function cobAbrir(id){
   const c = COB.lista.find(x => x.id === id); if (!c) return;
   const m = cobMon(c), ed = SP.editar, d = cobDias(c), est = cobEstado(c);
@@ -1814,16 +1832,7 @@ function cobAbrir(id){
   const gest = COB.gest.filter(g => g.cobranza_id === id).sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')));
   const quitar = (tipo, xid) => ed ? '<button class="btn ghost sm" type="button" data-cobdel="' + tipo + '" data-id="' + xid + '" style="color:#b0584f">Quitar</button>' : '';
   const planHtml = pl.length
-    ? pl.map(r => cobLinea('<b>' + esc(COB_TIPO[r.tipo] || r.tipo) + '</b>' + (r.descripcion ? ' · ' + esc(r.descripcion) : '') + ' — ' + (+r.porcentaje).toLocaleString('es-AR', { maximumFractionDigits:2 }) + ' %'
-          + '<br><span class="muted">' + fmtFecha(r.fecha_estimada) + ' · ' + (r.condicion === 'contado' ? 'contado' : 'a ' + r.dias + ' días de factura') + ' · factura ' + esc(cobEntNom(r.entidad_id))
-          + (r.tc_criterio ? ' · TC: ' + esc(r.tc_criterio) : '') + (r.garantia ? ' · garantía: ' + esc(r.garantia) : '') + '</span>'
-          // contratos por hitos: composición del cobro (bruto directo / indirecto menos el anticipo que descuenta)
-          + (r.bruto != null ? '<br><span class="muted">bruto ' + cobM(r.bruto, m) + (r.bruto_directo || r.bruto_indirecto ? ' (directo ' + cobM(r.bruto_directo || 0, m) + ' + indirecto ' + cobM(r.bruto_indirecto || 0, m) + ')' : '')
-             + ' − anticipo ' + cobM(r.descuento_anticipo || 0, m) + '</span>' : '')
-          + cobroEstadoTxt(r, m),
-        '<b>' + cobM(r.monto, m) + '</b> <span class="muted" style="font-size:11px">' + cobIvaTxt(r) + '</span> <span class="badge ' + COB_PLAN_BADGE[r.estado] + '">' + COB_PLAN_EST[r.estado] + '</span>'
-          + (cobIvaPctConocido(r) != null ? '<br><span class="muted" style="font-size:11px">con IVA ' + cobM((+r.monto) * (1 + cobIvaPctConocido(r) / 100), m) + '</span>' : ''),
-        ed ? cobroAcciones(r) : '')).join('')
+    ? pl.map(r => cobFilaPlan(r, m, ed)).join('')
       + '<div class="muted" style="font-size:11.5px;margin-top:4px">Lo carga Comercial: montos, fechas y condiciones no se editan acá. Si cambió lo acordado con el cliente, que Comercial actualice el plan (queda registrado con motivo).</div>'
     : (cobFP(c).length ? cobFP(c).map(l => cobLinea(esc(l.concepto || '—'), l.monto != null ? '<b>' + cobM(l.monto, m) + '</b>' : '—')).join('') : '<div class="muted" style="font-size:12.5px;padding:4px 0">Sin forma de pago cargada.</div>');
   const body = '<div class="frow c3">'
