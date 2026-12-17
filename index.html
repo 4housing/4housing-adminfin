@@ -1829,7 +1829,7 @@ function cobAbrir(id){
          ['Emisión / ageing', c.factura_fecha ? fmtFecha(c.factura_fecha) + ' · ' + (d <= 0 ? 'al día' : d + ' días') : '<span class="muted">cargá la fecha para el ageing</span>'],
          ['Estado', '<span class="badge ' + COB_EST_BADGE[est] + '">' + COB_EST_LBL[est] + '</span>']]
         .map(([l, v]) => '<div class="field" style="margin:0"><label>' + l + '</label><div style="font-size:13px">' + v + '</div></div>').join('') + '</div>'
-    + cobLbl(pl.length ? 'Plan de cobro (de Comercial) · montos sin IVA' : 'Forma de pago · montos sin IVA') + planHtml
+    + cobLbl(pl.length ? 'Forma de pago / Plan de cobro (de Comercial) · montos sin IVA' : 'Forma de pago · montos sin IVA') + planHtml
     + cobLbl('Adicionales (' + adics.length + ')') + (adics.length ? adics.map(a => cobLinea(esc(a.descripcion || '—'), '<b>' + cobM(a.monto, m) + '</b>', quitar('adicionales', a.id))).join('') : '<div class="muted" style="font-size:12.5px;padding:4px 0">Sin adicionales.</div>')
     + cobLbl('Pagos recibidos (' + pagos.length + ')') + (pagos.length ? pagos.map(p => { const pr = p.cobro_plan_id && COB.plan.find(x => x.id === p.cobro_plan_id), pm = p.moneda || m;
         return cobLinea(fmtFecha(p.fecha) + (p.medio ? ' · ' + esc(p.medio) : '') + (pr ? ' · <b>' + esc(COB_TIPO[pr.tipo] || pr.tipo) + (pr.descripcion ? ' ' + esc(pr.descripcion) : '') + '</b>' : '')
