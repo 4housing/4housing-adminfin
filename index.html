@@ -6184,17 +6184,26 @@ function fluPlanEventos(){
   return out;
 }
 // Proyectos y clientes con plan de cobro: sus cobros proyectados en el Excel quedan reemplazados por el plan.
+// Palabras que no identifican a un cliente (para cruzar por nombre solo con la palabra distintiva: VICUÑA, INTELIGENCIA…)
+const FLU_GENERICAS = new Set(('SA SRL SAS SAU SACIF SAIC SCA SOCIEDAD ANONIMA ARGENTINA ARGENTINO CORPORATION CORP COMPANY COMPANIA CIA PROJECT PROYECTO GRUPO '
+  + 'SECRETARIA ESTADO NACION NACIONAL PRESIDENCIA GOBIERNO CIUDAD BUENOS AIRES PROVINCIA MINISTERIO MUNICIPALIDAD EMPRESA SERVICIOS INDUSTRIAL INDUSTRIAS '
+  + 'CONSTRUCCIONES CONSTRUCTORA OBRAS ENERGIA MINERA MINERO INTERNACIONAL HOLDING LIMITED LTDA RIGI').split(' '));
+const fluPalabras = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9 ]+/g, ' ').split(/\s+/).filter(w => w.length >= 5 && !FLU_GENERICAS.has(w));
 function fluConPlan(){
-  const nums = new Set(), cuits = new Set();
+  const nums = new Set(), cuits = new Set(), nombres = new Set();
   const conPlan = new Set(FLU.plan.map(r => r.cobranza_id));
-  conPlan.forEach(id => { const c = FLU.cobs[id]; if (!c) return; const n = (String(c.ref || '').match(/(\d{3,})/) || [])[1]; if (n) nums.add(n); const d = fluDigitos(c.cuit); if (d.length === 11) cuits.add(d); });
-  return { nums, cuits };
+  conPlan.forEach(id => { const c = FLU.cobs[id]; if (!c) return; const n = (String(c.ref || '').match(/(\d{3,})/) || [])[1]; if (n) nums.add(n); const d = fluDigitos(c.cuit); if (d.length === 11) cuits.add(d);
+    fluPalabras(c.razon_social).forEach(w => nombres.add(w)); });
+  return { nums, cuits, nombres };
 }
 function fluReemplazado(m, cp){
   if (!(m.efecto > 0) || !['A', 'B'].includes(m.letra)) return '';
   const d = fluDigitos(m.cuit); if (d.length === 11 && cp.cuits.has(d)) return 'cliente con plan de cobro';
   const txt = [m.if_cc, m.oc_pe, m.detalle].join(' ');
   for (const n of cp.nums) if (new RegExp('(^|\\D)' + n + '(\\D|$)').test(txt)) return 'proyecto ' + n + ' con plan de cobro';
+  // por nombre: la planilla a veces trae el nombre en lugar del CUIT («Vicuña Argentina S. A.»)
+  const w = fluPalabras([m.nombre, m.cuit, m.detalle].join(' ')).find(x => cp.nombres.has(x));
+  if (w) return 'cliente con plan de cobro (' + w + ')';
   return '';
 }
 // Lista de eventos de la base: [{clave, fecha, dia, efecto, ...}] solo bancos en pesos
@@ -6273,17 +6282,23 @@ function fluRender(){
 // Gráfico del saldo: la base se rellena en verde (saldo positivo) o rojo (negativo) contra el cero; al pasar el
 // mouse, una línea vertical y un cartel con la fecha y el saldo de cada serie ese día.
 let FLU_GRAF = {}, FLU_GRAF_N = 0;
+// Eje vertical en millones de pesos, con la unidad: «$ 4 M», «$ 100 M», «$ 1.000 M»
+const fluEjeY = v => (v < 0 ? '−' : '') + '$ ' + Math.round(Math.abs(v) / 1e6).toLocaleString('es-AR') + ' M';
 // series: [{nombre, bal, color, ancho?, dash?, relleno?}] · d0..N: días desde hoy que se muestran · leyenda: con oculta/mostrar
 function fluGrafico(series0, hoy, N, opt){
   opt = opt || {}; const d0 = Math.max(0, Math.min(opt.d0 || 0, N - 1));
   const ocultas = new Set(opt.leyenda ? FLU.ocultas : []), series = series0.filter(s => !ocultas.has(s.nombre));
-  const id = 'flug' + (++FLU_GRAF_N), W = 1000, Hh = 260, pl = 58, pr = 10, pt = 10, pb = 26;
+  const id = 'flug' + (++FLU_GRAF_N), W = 1000, Hh = 260, pl = 78, pr = 10, pt = 10, pb = 26;
   let mn = 0, mx = 0; series.forEach(s => { for (let d = d0; d <= N; d++) { mn = Math.min(mn, s.bal[d]); mx = Math.max(mx, s.bal[d]); } });
-  if (mx === mn) mx = mn + 1;
+  if (mx === mn) mx = mn + 1e6;
+  // marcas redondas (1, 2, 2,5 o 5 × 10ⁿ) que incluyen el cero
+  const paso = (() => { const crudo = (mx - mn) / 5, e = Math.pow(10, Math.floor(Math.log10(crudo))), f = crudo / e; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * e; })();
+  mn = Math.floor(mn / paso) * paso; mx = Math.ceil(mx / paso) * paso;
   const X = d => pl + (W - pl - pr) * (d - d0) / Math.max(1, N - d0), Y = v => pt + (Hh - pt - pb) * (mx - v) / (mx - mn), y0 = Y(0);
   let g = '<svg viewBox="0 0 ' + W + ' ' + Hh + '" style="width:100%;height:auto;display:block" role="img" aria-label="Saldo diario de los bancos en pesos">'
     + '<defs><clipPath id="' + id + 'p"><rect x="0" y="0" width="' + W + '" height="' + y0 + '"/></clipPath><clipPath id="' + id + 'n"><rect x="0" y="' + y0 + '" width="' + W + '" height="' + (Hh - y0) + '"/></clipPath></defs>';
-  for (let k = 0; k <= 4; k++) { const v = mn + (mx - mn) * k / 4; g += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" stroke="#e6e2d6"/><text x="' + (pl - 6) + '" y="' + (Y(v) + 4) + '" font-size="11" text-anchor="end" fill="#8a8577">' + (v / 1e6).toLocaleString('es-AR', { maximumFractionDigits:0 }) + '</text>'; }
+  for (let v = mn; v <= mx + paso / 2; v += paso) { if (Math.abs(v) < paso / 2) continue;   // el cero se dibuja aparte, marcado
+    g += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" stroke="#e6e2d6"/><text x="' + (pl - 6) + '" y="' + (Y(v) + 4) + '" font-size="11" text-anchor="end" fill="#8a8577">' + fluEjeY(v) + '</text>'; }
   // marcas del eje: días (hasta 16), semanas (hasta ~6 semanas) o fin de mes
   const span = N - d0, marcas = [];
   if (span <= 16) for (let d = d0; d <= N; d++) marcas.push(d);
@@ -6291,9 +6306,10 @@ function fluGrafico(series0, hoy, N, opt){
   else for (let k = 0; k <= 24; k++) { const d = fluDia(fluFinMes(fluMasDias(hoy, d0), k), hoy); if (d > d0 && d <= N) marcas.push(d); }
   marcas.forEach(d => { g += '<line x1="' + X(d) + '" x2="' + X(d) + '" y1="' + pt + '" y2="' + (Hh - pb) + '" stroke="#f0ede4"/><text x="' + X(d) + '" y="' + (Hh - 8) + '" font-size="11" text-anchor="middle" fill="#8a8577">' + fluD(fluMasDias(hoy, d)).slice(0, 5) + '</text>'; });
   series.filter(s => s.relleno).forEach(s => { let a = 'M' + X(d0).toFixed(1) + ' ' + y0.toFixed(1); for (let d = d0; d <= N; d++) a += 'L' + X(d).toFixed(1) + ' ' + Y(s.bal[d]).toFixed(1); a += 'L' + X(N).toFixed(1) + ' ' + y0.toFixed(1) + 'Z';
-    const op = series.length > 1 ? .13 : .22;
+    const op = .24;
     g += '<path d="' + a + '" fill="#4f8a53" fill-opacity="' + op + '" clip-path="url(#' + id + 'p)"/><path d="' + a + '" fill="#b0584f" fill-opacity="' + (op + .06) + '" clip-path="url(#' + id + 'n)"/>'; });
-  g += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y0 + '" y2="' + y0 + '" stroke="' + (mn < 0 ? '#b0584f' : '#cfc9b8') + '" stroke-width="1.2"/>';
+  // el cero: eje marcado (arriba verde = hay plata; abajo rojo = falta de caja)
+  g += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y0 + '" y2="' + y0 + '" stroke="#37432c" stroke-width="1.6"/><text x="' + (pl - 6) + '" y="' + (y0 + 4) + '" font-size="11" font-weight="700" text-anchor="end" fill="#37432c">$ 0</text>';
   // las finas primero, la gruesa (consolidado) arriba
   series.map((s, i) => [s, i]).sort((a, b) => (a[0].ancho || 2) - (b[0].ancho || 2)).forEach(([s]) => { let p = ''; for (let d = d0; d <= N; d++) p += (d > d0 ? 'L' : 'M') + X(d).toFixed(1) + ' ' + Y(s.bal[d]).toFixed(1);
     g += '<path d="' + p + '" fill="none" stroke="' + s.color + '" stroke-width="' + (s.ancho || 2) + '"' + (s.dash ? ' stroke-dasharray="6 4"' : '') + ' stroke-linejoin="round"/>'; });
@@ -6306,7 +6322,7 @@ function fluGrafico(series0, hoy, N, opt){
       + ' <span class="muted" style="font-size:11.5px">· tocá un nombre para mostrarlo u ocultarlo</span>'
     : series.map(s => '<span style="color:' + s.color + '">━</span> ' + esc(s.nombre)).join(' · ');
   return '<div style="position:relative">' + g + '<div id="' + id + 't" style="position:absolute;display:none;pointer-events:none;background:#fff;border:1px solid var(--line-strong);border-radius:8px;padding:7px 9px;font-size:12px;box-shadow:0 6px 18px rgba(0,0,0,.12);white-space:nowrap;z-index:5"></div></div>'
-    + '<div class="muted" style="font-size:11.5px;margin-top:6px;line-height:2">Millones de pesos · ' + ley + ' · <span style="color:#4f8a53">■</span> positivo · <span style="color:#b0584f">■</span> negativo</div>';
+    + '<div class="muted" style="font-size:11.5px;margin-top:6px;line-height:2">Eje en millones de pesos ($ 1.000 M = mil millones) · ' + ley + ' · <span style="color:#4f8a53">■</span> positivo · <span style="color:#b0584f">■</span> negativo</div>';
 }
 function fluGraficoEventos(){
   document.querySelectorAll('[data-flugraf]').forEach(rect => {
@@ -6539,7 +6555,7 @@ function fluGuia(){
     + '<li>Las líneas por banco no cuentan las transferencias entre cuentas (en el consolidado se compensan): muestran lo que paga y cobra cada banco, no su saldo real.</li></ul>'
     + '<h4>Ventas desde el plan de cobro</h4><ul>'
     + '<li>Los cobros pendientes del <b>plan de cobro</b> (sección Cobranzas) entran al flujo <b>con IVA</b>, pasados a pesos con el <b>TC</b> de arriba, en su fecha estimada o, si ya están facturados, en el vencimiento de la factura.</li>'
-    + '<li>Esos cobros <b>reemplazan</b> a los cobros proyectados de los Excel del mismo cliente (por CUIT) o del mismo proyecto (número en IF/CC, OC/PE o detalle), para no contarlos dos veces. En Movimientos figuran como «reemplazado».</li>'
+    + '<li>Esos cobros <b>reemplazan</b> a los cobros proyectados de los Excel del mismo cliente (por CUIT, o por la palabra distintiva del nombre del cliente —por ejemplo «VICUÑA»— cuando la planilla trae el nombre en vez del CUIT) o del mismo proyecto (número en IF/CC, OC/PE o detalle), para no contarlos dos veces. En Movimientos figura el motivo de cada reemplazo. En Movimientos figuran como «reemplazado».</li>'
     + '<li>Los cobros que factura una entidad de otro país (Avance Oriental) no entran a los bancos en pesos.</li></ul>'
     + '<h4>Movimientos</h4><ul><li>El detalle de todo lo que entra al flujo, con filtros. <b>Corregir</b> cambia la fecha o el importe, o excluye un movimiento, sin tocar el Excel; la corrección sigue valiendo en las próximas lecturas mientras el movimiento no cambie en la conciliación.</li></ul>'
     + '<h4>Escenarios</h4><ul><li>Hasta 3 escenarios, compartidos (los ve todo el que tiene esta sección): <b>diferir pagos</b> por categoría y rango de fechas o fila por fila, <b>mover cobranzas</b>, <b>descontar cheques</b> de clientes (interés simple, 365 días) y <b>tomar un préstamo</b> (cuota fija o interés mensual con capital al final). Se comparan contra el flujo base, que no se modifica.</li></ul>'
