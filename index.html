@@ -2232,7 +2232,7 @@ function cobGuia(){
       + '<li><b>Gestión</b>: bitácora de reclamos, envíos de factura, promesas de pago. Queda firmada con tu usuario.</li>'
       + '<li><b>Imprimir estado de cuenta</b> para mandarle al cliente.</li></ol>')
     + guiaSec('Indicadores', '<ul><li><b>Por cobrar / Vencido / Por vencer</b> por moneda (tocá uno para filtrar). Vencido = factura con días desde la emisión.</li>'
-      + '<li><b>Cobrado en el mes</b> contra un objetivo del 95 % de lo facturado en el mes.</li>'
+      + '<li><b>Cobrado en el mes</b> contra un objetivo del 95 % de lo facturado en el mes. Es <b>sin IVA</b> y en la moneda de la cobranza: cada pago se pasa con su TC del cobro (un cobro en pesos de una venta en dólares suma en dólares, no los pesos tal cual).</li>'
       + '<li><b>Ageing</b>: saldos por tramo de días desde la emisión; las cobranzas sin fecha de factura no entran.</li>'
       + '<li><b>Proyección de cobros</b>: los cobros del plan que faltan, por mes, con su fecha estimada. Es la entrada de ventas al flujo de fondos. En amarillo, los pendientes con fecha ya pasada.</li></ul>')
     + guiaSec('Permisos', 'Sección «Cobranzas» en la pantalla Usuarios del portal (ver / editar). Comercial puede ver las cobranzas pero no editarlas.');
