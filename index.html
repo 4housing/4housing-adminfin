@@ -450,6 +450,7 @@ async function tarCargar(){
     catch (e) { Object.assign(TAR, { fijas:[], meses:[], errFij: e.message || String(e) }); }
     // Proveedores ↔ Informe OC de Tango (sql/2026-12-19_tareas_proveedores_tango.sql): si falla, Tareas sigue andando
     await tarCargarTango();
+    await tarTangoAuto();   // Registrada / Pagada se marcan solas con lo que dice Tango
     // índice mensual guardado al cerrar cada mes (sql/2026-10_tareas_indice.sql)
     try { TAR.indices = await selTodo('adminfin_tareas_indices', '*', 'id'); TAR.errInd = ''; } catch (e) { TAR.indices = []; TAR.errInd = e.message || String(e); }
     // feriados (sql/2026-10_tareas_vencimientos.sql): para calcular días hábiles
@@ -552,8 +553,10 @@ async function tarGuardarPaso(t, campo, fecha){
    cada proveedor tiene además la(s) OC (opcional) y qué renglón le corresponde
    a la tarea según el «plan de entrega» (mismo mes / mes siguiente / anterior). Con el Informe OC que se sube en
    Compras ↔ Finanzas: todos los renglones de ese mes con factura → Registrada; y todas esas facturas
-   CANCELADO / CONTADO / PAGADO → Pagada. La fecha que se pone es la del reporte. Solo completa pasos vacíos
-   (nunca pisa una fecha cargada a mano) y deja un comentario con la OC, el renglón y la factura. */
+   CANCELADO / CONTADO / PAGADO → Pagada. Se marca SOLO al abrir Tareas (lo hace quien tiene permiso sobre la
+   tarea), con la fecha del reporte. Solo completa pasos vacíos de tareas no cumplidas (nunca pisa una fecha
+   cargada a mano) y deja un comentario con la OC, el renglón y la factura. La carga manual queda para lo que
+   Tango no cubre. */
 const TAR_OCI_PAGADA = /^(CANCELADO|CONTADO|PAGADO)$/;
 const TAR_DESF = [[0, 'Mismo mes de la tarea'], [1, 'Mes siguiente'], [-1, 'Mes anterior']];
 const tarMesMas = (per, n) => { const [a, m] = String(per).split('-').map(Number), d = new Date(a, m - 1 + (n || 0), 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
@@ -606,7 +609,7 @@ const tarTangoDetalle = ev => ev.grupos.map(x => 'OC ' + x.oc + ' renglón ' + x
 // Qué se marcaría: solo pasos vacíos
 function tarTangoPropuestas(){
   if (!TAR.ociFecha) return [];
-  return TAR.lista.filter(t => tarCat(t) === 'prov' && t.periodo).map(t => {
+  return TAR.lista.filter(t => tarCat(t) === 'prov' && t.periodo && t.estado !== 'hecha').map(t => {
     const ev = tarTangoEval(t); if (!ev) return null;
     const upd = {}; if (ev.reg && !t.fecha_registro) upd.fecha_registro = TAR.ociFecha; if (ev.pago && !t.fecha_pago) upd.fecha_pago = TAR.ociFecha;
     return Object.keys(upd).length ? { t, ev, upd } : null;
@@ -629,15 +632,25 @@ async function tarTangoAplicar(props){
   }
   return { ok, fallas };
 }
+// Al cargar Tareas: marca solo lo que Tango confirma, en las tareas que este usuario puede modificar
+async function tarTangoAuto(){
+  TAR.tangoAuto = null;
+  if (!TAR.sup && !PERM.editar.has('tareas')) return;
+  const props = tarTangoPropuestas().filter(p => TAR.sup || p.t.asignado_a === SP.uid || tarResp(p.t) === SP.uid || p.t.reg_responsable === SP.uid);
+  if (!props.length) return;
+  TAR.tangoAuto = await tarTangoAplicar(props);
+  if (TAR.tangoAuto.ok) toast(TAR.tangoAuto.ok + ' tarea(s) de Proveedores marcada(s) con el Informe OC del ' + fmtCorta(TAR.ociFecha));
+}
 // Aviso arriba de Proveedores (Todas las tareas)
 function tarTangoAviso(){
   if (!tarTangoCols()) return '';
   if (TAR.errOci) return '<div class="box" style="margin-bottom:14px;border-color:#e3c48c;background:#fbf4e6">⚠ Informe OC de Tango: ' + esc(TAR.errOci) + '</div>';
-  const n = tarTangoPropuestas().length;
-  return '<div class="box" style="margin-bottom:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap' + (n ? ';border-color:#8fb3d9;background:#eef4fb' : '') + '">'
-    + '<span>Informe OC de Tango del <b>' + (TAR.ociFecha ? fmtCorta(TAR.ociFecha) : '—') + '</b> (se sube en Compras ↔ Finanzas): '
-    + (n ? '<b>' + n + '</b> tarea(s) para marcar como Registrada / Pagada.' : 'no hay tareas para marcar.') + '</span>'
-    + '<button class="btn ' + (n ? '' : 'ghost ') + 'sm" id="tr-tango" style="margin-left:auto">Ver cruce con Tango</button></div>';
+  const n = tarTangoPropuestas().length, a = TAR.tangoAuto;
+  return '<div class="box" style="margin-bottom:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap' + (n ? ';border-color:#e3c48c;background:#fbf4e6' : '') + '">'
+    + '<span>Registrada / Pagada se marcan solas con el Informe OC de Tango del <b>' + (TAR.ociFecha ? fmtCorta(TAR.ociFecha) : '—') + '</b> (se sube en Compras ↔ Finanzas).'
+    + (a && a.ok ? ' Al abrir se marcaron <b>' + a.ok + '</b>.' : '')
+    + (n ? ' ⚠ <b>' + n + '</b> no se pudieron marcar (sin permiso sobre esa tarea): las marca supervisión o quien la tiene asignada.' : '') + '</span>'
+    + '<button class="btn ghost sm" id="tr-tango" style="margin-left:auto">Ver cruce con Tango</button></div>';
 }
 function tarTangoModal(){
   const props = tarTangoPropuestas(), ids = new Set(props.map(p => p.t.id));
@@ -652,7 +665,7 @@ function tarTangoModal(){
   abrirModal('Proveedores · cruce con el Informe OC del ' + fmtCorta(TAR.ociFecha),
     '<div class="muted" style="font-size:12.5px;margin-bottom:8px">Para cada tarea se buscan los renglones de la OC del proveedor con <b>plan de entrega</b> en el mes indicado (según la plantilla). '
     + 'Con factura en todos → <b>Registrada</b>; con todas las facturas CANCELADO / CONTADO / PAGADO → <b>Pagada</b>. Se pone la <b>fecha del reporte</b> (' + fmtCorta(TAR.ociFecha) + ') y queda un comentario en la tarea. '
-    + 'Solo se completan pasos vacíos: lo cargado a mano no se toca. Si el mes no coincide, corregí «Mes del renglón» en Tareas fijas → Editar.</div>'
+    + 'Se marca solo al abrir Tareas; solo se completan pasos vacíos de tareas no cumplidas (lo cargado a mano no se toca). Si el mes no coincide, corregí «Mes del renglón» en Tareas fijas → Editar.</div>'
     + '<div class="tbl-hscroll" style="max-height:60vh"><table class="grid"><thead><tr><th>Tarea</th><th>Mes</th><th>Entrega buscada</th><th>Tango (OC · renglón · factura)</th><th>Resultado</th><th>Registrada</th><th>Pagada</th><th>Se marca</th></tr></thead><tbody>'
     + (filas.map(tr).join('') || '<tr><td colspan="8" class="muted">Ninguna tarea de Proveedores tiene como título un código del Informe OC.</td></tr>') + '</tbody></table></div><div class="err" id="tt-err"></div>',
     '<button class="btn ghost" id="tt-no">Cerrar</button>' + (props.length ? '<button class="btn" id="tt-ok">Marcar ' + props.length + ' tarea(s)</button>' : ''), 'wide');
@@ -1208,11 +1221,12 @@ function tarRenderAyuda(tabs){
       + '<li>Para corregirla después: «Abrir» la tarea → «Cumplido el».</li></ul>'
       + '<h4>Impuestos</h4><ul><li>Tres pasos con fecha: <b>Presentado</b> (DDJJ presentada / VEP generado), <b>Pagado</b> y <b>Registrado</b> (registro contable). Se cargan desde Todas las tareas → Impuestos (columnas) o al abrir la tarea («Marcar … hoy»).</li>'
       + '<li>Queda cumplida cuando están los tres; con alguno, «En gestión».</li></ul>'
-      + '<h4>Proveedores</h4><ul><li>Dos pasos con fecha: <b>Registrada</b> y <b>Pagada</b>, al abrir la tarea.</li>'
-      + '<li><b>Desde el Informe OC de Tango</b> (el que se sube en Compras ↔ Finanzas): en Todas las tareas → Proveedores, el aviso «Informe OC de Tango del …» dice cuántas tareas se pueden marcar. «<b>Ver cruce con Tango</b>» muestra, por tarea, qué renglón de la OC se buscó, la factura y su estado; «<b>Marcar n tarea(s)</b>» las completa.</li>'
+      + '<h4>Proveedores</h4><ul><li>Dos pasos con fecha: <b>Registrada</b> y <b>Pagada</b>. Si el proveedor está en Tango se marcan solos (ver abajo); si no, a mano al abrir la tarea.</li>'
+      + '<li><b>Se marcan solas con el Informe OC de Tango</b> (el que se sube en Compras ↔ Finanzas): al abrir Tareas, las tareas de proveedores que Tango confirma pasan a Registrada / Pagada, sin hacer nada. Cargarlas a mano queda <b>opcional</b>, para lo que Tango no cubre (ej. tasas, UOM) o para corregir.</li>'
+      + '<li>En Todas las tareas → Proveedores, «<b>Ver cruce con Tango</b>» muestra, por tarea, qué renglón de la OC se buscó, la factura y su estado. Si alguna no se pudo marcar por permisos, aparece el botón «Marcar».</li>'
       + '<li>Regla: se buscan los renglones de la OC del proveedor con <b>plan de entrega</b> en el mes que corresponde a la tarea (sin anulados ni cerrados). Con factura en todos → <b>Registrada</b>; con todas las facturas CANCELADO, CONTADO o PAGADO → <b>Pagada</b>.</li>'
       + '<li>Se pone la <b>fecha del reporte</b> (no la del pago real): si el informe se sube tarde, la tarea puede quedar «tarde». Queda un comentario «Automático · Informe OC del …» con la OC, el renglón y la factura.</li>'
-      + '<li>Solo completa pasos <b>vacíos</b>: una fecha cargada a mano no se toca. Para que funcione, el <b>título</b> de la tarea tiene que ser el código del proveedor en Tango (ver «Plantilla»).</li></ul>'
+      + '<li>Solo completa pasos <b>vacíos</b> de tareas no cumplidas: una fecha cargada a mano no se toca. Para que funcione, el <b>título</b> de la tarea tiene que ser el código del proveedor en Tango (ver «Plantilla»).</li></ul>'
       + '<div class="nota">⚠ <b>Fechas cargadas a mano.</b> Siempre se propone la fecha del día. Si se pone otra, la app avisa y deja un comentario automático en la tarea («⚠ Fecha distinta a la del día … cargado el … por …»), para poder auditarlo. Se cuenta la fecha cargada.</div>'
       + '<h4>A tiempo o fuera de término</h4><ul><li>A tiempo = la fecha de cumplimiento es igual o anterior al vencimiento. En impuestos: presentado y pagado hasta el vto, y registrado hasta vto + 2 hábiles.</li>'
       + '<li>En las tablas, «tarde» indica que se cumplió fuera de término.</li></ul>')
