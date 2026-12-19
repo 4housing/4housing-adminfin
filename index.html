@@ -2413,7 +2413,8 @@ function filtroAbrir(ns, colId, btn){
     + '<div class="fp-row"><button class="btn sm" id="fp-ok">Aplicar</button><button class="btn ghost sm" id="fp-clr">Limpiar</button></div>';
   popUbicar(pop, btn);
   const visibles = () => [...pop.querySelectorAll('.flist label')].filter(l => l.style.display !== 'none');
-  pop.querySelector('#fp-q').addEventListener('input', e => { const q = fold(e.target.value); pop.querySelectorAll('.flist label').forEach(l => { l.style.display = (!q || l.dataset.v.includes(q)) ? '' : 'none'; }); });
+  // Como Excel: al buscar, quedan tildados solo los valores que coinciden (los ocultos se destildan), así «Aplicar» filtra por la búsqueda
+  pop.querySelector('#fp-q').addEventListener('input', e => { const q = fold(e.target.value); pop.querySelectorAll('.flist label').forEach(l => { const m = !q || l.dataset.v.includes(q); l.style.display = m ? '' : 'none'; if (q) l.querySelector('input').checked = m; }); pop.querySelector('#fp-all').checked = !!q || sel.size === vals.length; });
   pop.querySelector('#fp-all').addEventListener('change', e => visibles().forEach(l => { l.querySelector('input').checked = e.target.checked; }));
   pop.querySelector('#fp-ok').addEventListener('click', () => {
     const chk = [...pop.querySelectorAll('.fp-chk')].filter(c => c.checked).map(c => c.value);
