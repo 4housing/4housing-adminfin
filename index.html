@@ -2255,7 +2255,7 @@ async function spCargar(){
       selTodo('compras_solicitudes_pago', '*', 'id'),
       selTodo('compras_pend_facturar', '*', 'id'),
       selTodo('compras_pagos_realizar', '*', 'id'),
-      selTodo('compras_oc_informe', 'oc_numero, proveedor_cod, clasif_cod, remito_numero, comprobante_numero, comprador, fecha_emision, estado_oc', 'id'),
+      selTodo('compras_oc_informe', 'oc_numero, renglon, proveedor_cod, clasif_cod, remito_numero, comprobante_numero, comprador, fecha_emision, estado_oc, descripcion, importe_neto, estado_pago', 'id'),
       selTodo('compras_proveedores', 'codigo, razon, comercial', 'id'),
       selTodo('compras_informes_meta', '*', null),
     ]);
@@ -2457,11 +2457,11 @@ function spRenderSol(){
     ? INFORMES.map(([k,l]) => '<button class="btn ghost" data-cargar="' + k + '">' + ICO.upload + 'Cargar ' + esc(l) + '</button>').join('') : '';
   document.querySelectorAll('#topActions [data-cargar]').forEach(b => b.addEventListener('click', () => abrirCarga(b.dataset.cargar)));
   $main.innerHTML =
-      '<div class="mtabs" style="margin:4px 0 14px">' + tab('pendfac','Pendientes de facturar') + tab('solicitudes','Pagos solicitados') + tab('pagos','Pagos a realizar') + tab('sinoc','Facturas sin OC' + (SP.fs.filter(fsAbierta).length ? ' (' + SP.fs.filter(fsAbierta).length + ')' : '')) + tab('ayuda','Instructivo') + '</div>'
+      '<div class="mtabs" style="margin:4px 0 14px">' + tab('pendfac','Pendientes de facturar') + tab('solicitudes','Pagos solicitados') + tab('pagos','Pagos a realizar') + tab('sinoc','Facturas sin OC' + (SP.fs.filter(fsAbierta).length ? ' (' + SP.fs.filter(fsAbierta).length + ')' : '')) + tab('sinrem','Facturas sin remito' + (facSinRemito().length ? ' (' + facSinRemito().length + ')' : '')) + tab('ayuda','Instructivo') + '</div>'
     + '<div class="meta-bar"><strong>Informes de Tango</strong> (los carga Administración y Finanzas; Compras los consulta; cada carga reemplaza la anterior): '
     +   INFORMES.map(([k,l]) => '<span style="white-space:nowrap">' + esc(l) + ': ' + esc(metaTxt(k)) + '</span>').join(' &nbsp;·&nbsp; ')
     +   ociPeriodoNota() + '</div>'
-    + (SP.tab === 'ayuda' ? spGuia() : '<div class="card">' + (SP.tab === 'pendfac' ? vistaPendFac() : SP.tab === 'pagos' ? vistaPagos() : SP.tab === 'sinoc' ? vistaSinOC() : vistaSolicitudes()) + '</div>');
+    + (SP.tab === 'ayuda' ? spGuia() : '<div class="card">' + (SP.tab === 'pendfac' ? vistaPendFac() : SP.tab === 'pagos' ? vistaPagos() : SP.tab === 'sinoc' ? vistaSinOC() : SP.tab === 'sinrem' ? vistaSinRemito() : vistaSolicitudes()) + '</div>');
   $main.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => { SP.tab = b.dataset.tab; spRender(); }));
   $main.querySelectorAll('[data-sp-ir]').forEach(a => a.addEventListener('click', e => { e.preventDefault(); SP.tab = a.dataset.spIr; spRender(); window.scrollTo(0, 0); }));
   $main.querySelectorAll('[data-filtro]').forEach(b => b.addEventListener('click', () => { SP.filtro = b.dataset.filtro; spRender(); }));
@@ -2481,12 +2481,14 @@ function spGuia(){
       + 'y las dos usan los <b>mismos datos</b>: lo que se carga, confirma o comenta acá, Compras lo ve al instante (y al revés).<ul>'
       + '<li><b>Pedidos de pago</b>: Compras adjunta la FAC y pide el pago; Finanzas lo gestiona (En gestión, fecha estimada, Pagada).</li>'
       + '<li><b>Facturas sin OC</b>: Finanzas carga una factura que llegó sin orden de compra; Compras informa la OC que generó.</li>'
+      + '<li><b>Facturas sin remito</b>: alerta de OC facturadas sin remito cargado en Tango, para que Compras lo regularice.</li>'
       + '<li><b>Informes de Tango</b>: los sube Finanzas; Compras los consulta.</li></ul>')
     + guiaSec('Las pestañas', '<ul>'
       + '<li><b>' + ir('pendfac', 'Pendientes de facturar') + '</b>: las OC de Tango con saldo sin facturar, una fila por OC. La columna «FAC» muestra las facturas que cargó Compras y en qué quedó cada una (clic para abrirla). ⚠ = el neto de la FAC no coincide con lo pendiente de la OC.</li>'
       + '<li><b>' + ir('solicitudes', 'Pagos solicitados') + '</b>: los pedidos de pago (las «FAC cargada» todavía sin pedir no aparecen). Chips por estado; columnas «Pago» y «Fecha de pago» (real o estimada); total al pie en $ y US$ de lo que se ve.</li>'
       + '<li><b>' + ir('pagos', 'Pagos a realizar') + '</b>: el reporte de Tango (con su fecha de vencimiento), completado con Auxiliar, OC, Remito y Comprador del Informe OC (cruzado por proveedor + N° de comprobante). «Pago» indica el estado del pedido o «Sin pedir». Total al pie.</li>'
-      + '<li><b>' + ir('sinoc', 'Facturas sin OC') + '</b>: las facturas que llegaron sin orden de compra y en qué quedó cada una. El número en la pestaña son las que siguen sin cerrar.</li></ul>'
+      + '<li><b>' + ir('sinoc', 'Facturas sin OC') + '</b>: las facturas que llegaron sin orden de compra y en qué quedó cada una. El número en la pestaña son las que siguen sin cerrar.</li>'
+      + '<li><b>' + ir('sinrem', 'Facturas sin remito') + '</b>: alerta armada con el Informe OC: OC que ya tienen factura pero no tienen remito cargado en Tango (la OC sigue «Emitida», como no recibida). Una fila por OC + factura, con comprador, renglones e importe neto. El número en la pestaña es la cantidad. Se corrige en Tango cargando el remito (o revisando si corresponde); la fila desaparece con la próxima carga del Informe OC. Las OC anuladas no aparecen.</li></ul>'
       + 'En todas: buscador, filtro ▾ por columna (tipo Excel; en fechas, rango Desde / Hasta), clic en el título para ordenar, ancho de columnas ajustable («Auto-ajustar columnas» lo vuelve al original) y «Limpiar filtros».'
       + '<div class="nota">Pagos comprometidos para un día o hasta una fecha: en Pagos solicitados, filtro ▾ de «Fecha de pago» (para un día, Desde = Hasta). El total al pie suma lo filtrado.</div>')
     + guiaSec('Cargar los informes de Tango', '<ol>'
@@ -2547,7 +2549,8 @@ function spGuia(){
       + '<li><b>✓ leída por Adm.</b>: Administración ya tomó el pedido.</li>'
       + '<li><b>⚠ en la columna FAC</b>: el neto de la factura no coincide con lo pendiente de la OC.</li>'
       + '<li>En Pagos a realizar, «—» en Auxiliar / OC / Remito: la factura no está en el Informe OC (factura sin OC o Informe OC desactualizado).</li>'
-      + '<li>En Facturas sin OC, debajo de la OC: «✓ en el Informe OC», «no está en el Informe OC» (puede ser una OC nueva, todavía no exportada) o «⚠ OC de otro proveedor».</li></ul>')
+      + '<li>En Facturas sin OC, debajo de la OC: «✓ en el Informe OC», «no está en el Informe OC» (puede ser una OC nueva, todavía no exportada) o «⚠ OC de otro proveedor».</li>'
+      + '<li><b>Facturas sin remito (N)</b> en la pestaña: hay N facturas de OC sin remito cargado en Tango. Es una alerta para que el comprador cargue el remito; desde la app no se marca nada.</li></ul>')
     + guiaSec('Quién puede hacer qué', 'Se define en el portal → Usuarios, en la sección de esta solapa (la que antes se llamaba «Solicitudes de pago»). Con «Editar» se ven los botones de carga de informes, el alta de facturas sin OC y las acciones de cada pedido o factura; con «Ver» (o cargo lector) solo se consulta: abrir el detalle, ver el PDF y filtrar. Dirección ve y edita todo.');
 }
 // Encabezado de card igual que Compras: título + texto explicativo en gris
@@ -2728,6 +2731,47 @@ function vistaSinOC(){
     + '<td class="num"><b>' + fmtMonto(tot.ARS, 'ARS') + '</b>' + (tot.USD ? '<div><b>' + fmtMonto(tot.USD, 'USD') + '</b></div>' : '') + '</td><td colspan="' + (cols.length - iMon - 1) + '"></td></tr></tfoot>';
   return head + '<div class="chips" style="align-items:center">' + chips + '</div>' + tablaHerramientas('sinoc', 'Buscar factura, proveedor, comprador u OC…')
     + (filas.length ? tablaHtml('sinoc', cols, filas, pie) : '<div class="empty">No hay facturas sin OC' + (tablaHayFiltros('sinoc') || SP.q.sinoc ? ' que coincidan con los filtros' : (SP.fsFiltro !== 'todas' ? ' en este estado' : '')) + '.</div>');
+}
+// Facturas sin remito: renglones del Informe OC con factura y sin remito (OC anuladas afuera), agrupados por OC + factura
+function facSinRemito(){
+  if (SP._sinRemSrc === SP.oci) return SP._sinRem;
+  const g = {};
+  SP.oci.forEach(r => {
+    const fac = String(r.comprobante_numero || '').trim();
+    if (!fac || String(r.remito_numero || '').trim() || /ANULADA/i.test(r.estado_oc || '')) return;
+    const k = nroOC(r.oc_numero) + '|' + String(r.proveedor_cod || '').trim().toUpperCase() + '|' + fac;
+    const o = (g[k] = g[k] || { oc:nroOC(r.oc_numero), prov:String(r.proveedor_cod || '').trim(), fac, comp:r.comprador || '', fecha:r.fecha_emision || '',
+      aux:r.clasif_cod || '', eoc:r.estado_oc || '', pago:r.estado_pago || '', ren:[], desc:[], imp:0 });
+    if (r.renglon != null && !o.ren.includes(r.renglon)) { o.ren.push(r.renglon); o.imp += (+r.importe_neto || 0); if (r.descripcion) o.desc.push(r.descripcion); }
+    else if (r.renglon == null) o.imp += (+r.importe_neto || 0);
+  });
+  SP._sinRemSrc = SP.oci; SP._sinRem = Object.values(g);
+  return SP._sinRem;
+}
+function vistaSinRemito(){
+  const head = cardH('Facturas sin remito', 'Según el Informe OC de Tango: renglones de OC que ya tienen factura pero no tienen remito cargado (la OC sigue figurando como no recibida). Una fila por OC + factura. Se corrige en Tango cargando el remito; desaparece de la lista con la próxima carga del Informe OC.');
+  if (!SP.oci.length) return head + '<div class="empty">No hay Informe OC cargado.</div>';
+  const base = facSinRemito();
+  const cols = [
+    { id:'comp', t:'Comprador', v:x => x.comp || '(sin comprador)', td:x => x.comp ? esc(x.comp) : '<span class="muted">—</span>' },
+    { id:'prov', t:'Proveedor', v:x => x.prov || '(sin proveedor)', td:x => '<strong>' + esc(x.prov) + '</strong> ' + esc(provNombre(x.prov)) },
+    { id:'oc', t:'OC', v:x => x.oc, td:x => '<strong>' + esc(x.oc) + '</strong>' },
+    { id:'fe', t:'Emisión OC', fecha:x => x.fecha, td:x => x.fecha ? fmtFecha(x.fecha) : '<span class="muted">—</span>' },
+    { id:'fac', t:'Factura', v:x => x.fac, td:x => esc(x.fac) },
+    { id:'ren', t:'Renglones', v:null, s:x => x.ren.length, td:x => esc(x.ren.slice().sort((a,b) => a-b).join(', ')) + (x.desc.length ? '<div class="muted">' + esc(x.desc.slice(0,2).join(' · ') + (x.desc.length > 2 ? ' …' : '')) + '</div>' : '') },
+    { id:'imp', t:'Importe neto', v:null, s:x => x.imp, cls:'num', td:x => fmtNum(x.imp) },
+    { id:'aux', t:'Auxiliar', v:x => x.aux || '(sin auxiliar)', td:x => esc(x.aux) },
+    { id:'eoc', t:'Estado OC', v:x => x.eoc || '(sin estado)', td:x => esc(x.eoc) },
+    { id:'pago', t:'Estado factura (Tango)', v:x => x.pago || '(sin estado)', td:x => esc(x.pago) },
+  ];
+  TABLAS.sinrem = { cols, base:() => base };
+  const filas = tablaFiltrar('sinrem', cols, base, x => [x.comp, x.prov, provNombre(x.prov), x.oc, x.fac, x.aux, x.desc.join(' ')].join(' '));
+  const tot = filas.reduce((a,x) => a + x.imp, 0);
+  const iImp = cols.findIndex(c => c.id === 'imp');
+  const pie = '<tfoot><tr><td colspan="' + iImp + '" class="num"><b>Total (' + filas.length + (filas.length !== base.length ? ' de ' + base.length : '') + ')</b></td>'
+    + '<td class="num"><b>' + fmtNum(tot) + '</b></td><td colspan="' + (cols.length - iImp - 1) + '"></td></tr></tfoot>';
+  return head + tablaHerramientas('sinrem', 'Buscar comprador, proveedor, OC o factura…')
+    + (filas.length ? tablaHtml('sinrem', cols, filas, pie) : '<div class="empty">' + (base.length ? 'No hay facturas sin remito que coincidan con los filtros.' : 'No hay facturas sin remito en el Informe OC cargado. ✓') + '</div>');
 }
 const fsOpcComp = sel => '<option value="">Compras (sin asignar)</option>' + SP.compradores.map(n => '<option value="' + esc(n) + '"' + (n === sel ? ' selected' : '') + '>' + esc(n) + '</option>').join('')
   + (sel && !SP.compradores.includes(sel) ? '<option value="' + esc(sel) + '" selected>' + esc(sel) + '</option>' : '');
