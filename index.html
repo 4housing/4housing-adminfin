@@ -448,6 +448,8 @@ async function tarCargar(){
     // tareas fijas mensuales (sql/2026-10_tareas_fijas.sql): si falta correrlo, el resto de Tareas sigue andando
     try { const [fijas, meses] = await Promise.all([selTodo(TAR_FIJ_T, '*', 'orden'), selTodo(TAR_MES_T, '*', 'periodo')]); Object.assign(TAR, { fijas, meses, errFij:'' }); }
     catch (e) { Object.assign(TAR, { fijas:[], meses:[], errFij: e.message || String(e) }); }
+    // Proveedores ↔ Informe OC de Tango (sql/2026-12-19_tareas_proveedores_tango.sql): si falla, Tareas sigue andando
+    await tarCargarTango();
     // índice mensual guardado al cerrar cada mes (sql/2026-10_tareas_indice.sql)
     try { TAR.indices = await selTodo('adminfin_tareas_indices', '*', 'id'); TAR.errInd = ''; } catch (e) { TAR.indices = []; TAR.errInd = e.message || String(e); }
     // feriados (sql/2026-10_tareas_vencimientos.sql): para calcular días hábiles
@@ -545,6 +547,121 @@ async function tarGuardarPaso(t, campo, fecha){
     return false;
   }
 }
+/* ---------- Proveedores ↔ Informe OC de Tango (sql/2026-12-19_tareas_proveedores_tango.sql) ----------
+   En la plantilla, cada proveedor tiene su código de Tango, la(s) OC (opcional) y qué renglón le corresponde
+   a la tarea según el «plan de entrega» (mismo mes / mes siguiente / anterior). Con el Informe OC que se sube en
+   Compras ↔ Finanzas: todos los renglones de ese mes con factura → Registrada; y todas esas facturas
+   CANCELADO / CONTADO / PAGADO → Pagada. La fecha que se pone es la del reporte. Solo completa pasos vacíos
+   (nunca pisa una fecha cargada a mano) y deja un comentario con la OC, el renglón y la factura. */
+const TAR_OCI_PAGADA = /^(CANCELADO|CONTADO|PAGADO)$/;
+const TAR_DESF = [[0, 'Mismo mes de la tarea'], [1, 'Mes siguiente'], [-1, 'Mes anterior']];
+const tarMesMas = (per, n) => { const [a, m] = String(per).split('-').map(Number), d = new Date(a, m - 1 + (n || 0), 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
+const tarTangoCols = () => TAR.fijas.some(f => 'tango_proveedor' in f);   // ¿ya se corrió el SQL?
+const tarTangoCod = v => String(v || '').trim().toUpperCase();
+const tarTangoOCs = f => String(f.tango_oc || '').split(/[,;\s]+/).map(x => nroOC(x)).filter(Boolean);
+const tarTangoFija = t => { const f = t.fija_id ? TAR.fijas.find(x => x.id === t.fija_id) : null; return f && tarTangoCod(f.tango_proveedor) ? f : null; };
+async function tarCargarTango(){
+  Object.assign(TAR, { oci: [], ociFecha: '', errOci: '' });
+  const cods = [...new Set(TAR.fijas.map(f => tarTangoCod(f.tango_proveedor)).filter(Boolean))];
+  if (!cods.length) return;
+  try {
+    let out = [];
+    for (let i = 0; i < 50; i++) {
+      const { data, error } = await sb.from('compras_oc_informe').select('oc_numero, renglon, proveedor_cod, fecha_entrega, estado_oc, comprobante_numero, estado_pago')
+        .in('proveedor_cod', cods).order('id', { ascending: true }).range(i * 1000, i * 1000 + 999);
+      if (error) throw error; out = out.concat(data || []); if (!data || data.length < 1000) break;
+    }
+    const { data: meta, error: e2 } = await sb.from('compras_informes_meta').select('fecha_reporte').eq('informe', 'oc_informe');
+    if (e2) throw e2;
+    TAR.oci = out; TAR.ociFecha = String(((meta || [])[0] || {}).fecha_reporte || '').slice(0, 10);
+    if (!out.length) TAR.errOci = 'el Informe OC no trae renglones de esos proveedores (o no tenés permiso para leerlo).';
+  } catch (e) { TAR.errOci = e.message || String(e); }
+}
+// Renglones de la OC que le tocan a una fija para un mes de tarea (sin anulados ni cerrados), agrupados por OC/renglón
+function tarTangoRenglones(f, periodo){
+  const mes = tarMesMas(periodo, +f.tango_desfase || 0), cod = tarTangoCod(f.tango_proveedor), ocs = tarTangoOCs(f), g = {};
+  TAR.oci.forEach(r => {
+    if (tarTangoCod(r.proveedor_cod) !== cod || String(r.fecha_entrega || '').slice(0, 7) !== mes || /ANULADA|CERRADA/i.test(r.estado_oc || '')) return;
+    const oc = nroOC(r.oc_numero); if (ocs.length && !ocs.includes(oc)) return;
+    const k = oc + '/' + r.renglon, x = g[k] = g[k] || { oc, ren: r.renglon, entrega: r.fecha_entrega, facs: {} };
+    const fac = String(r.comprobante_numero || '').trim(); if (fac) x.facs[fac] = tarTangoCod(r.estado_pago);
+  });
+  return { mes, grupos: Object.values(g).sort((a, b) => a.oc.localeCompare(b.oc) || a.ren - b.ren) };
+}
+// Resultado para una tarea: { f, mes, grupos, reg, pago, txt, cls } o null si no tiene código de Tango
+function tarTangoEval(t){
+  const f = tarTangoFija(t); if (!f || !t.periodo || !TAR.oci.length) return null;
+  const { mes, grupos } = tarTangoRenglones(f, t.periodo);
+  const reg = grupos.length > 0 && grupos.every(x => Object.keys(x.facs).length);
+  const pago = reg && grupos.every(x => Object.values(x.facs).every(e => TAR_OCI_PAGADA.test(e)));
+  const [txt, cls] = !grupos.length ? ['sin renglón con entrega ' + mes.slice(5) + '/' + mes.slice(2, 4), 'b-gris']
+    : !reg ? ['renglón sin factura', 'b-ambar'] : !pago ? ['factura pendiente de pago', 'b-azul'] : ['factura pagada', 'b-verde'];
+  return { f, mes, grupos, reg, pago, txt, cls };
+}
+const tarTangoDetalle = ev => ev.grupos.map(x => 'OC ' + x.oc + ' renglón ' + x.ren + ': ' + (Object.keys(x.facs).length ? Object.entries(x.facs).map(([n, e]) => 'FAC ' + n + ' (' + (e || 'sin estado') + ')').join(', ') : 'sin factura')).join(' · ');
+// Qué se marcaría: solo pasos vacíos
+function tarTangoPropuestas(){
+  if (!TAR.ociFecha) return [];
+  return TAR.lista.filter(t => tarCat(t) === 'prov' && t.periodo).map(t => {
+    const ev = tarTangoEval(t); if (!ev) return null;
+    const upd = {}; if (ev.reg && !t.fecha_registro) upd.fecha_registro = TAR.ociFecha; if (ev.pago && !t.fecha_pago) upd.fecha_pago = TAR.ociFecha;
+    return Object.keys(upd).length ? { t, ev, upd } : null;
+  }).filter(Boolean);
+}
+async function tarTangoAplicar(props){
+  let ok = 0; const fallas = [];
+  for (const { t, ev, upd } of props) {
+    const pasos = tarPasos(t) || [], n = Object.assign({}, t, upd), falta = pasos.filter(p => !n[p[1]]);
+    const u = Object.assign({}, upd, { estado: !falta.length ? 'hecha' : 'en_curso' });
+    if (t.reg_estado) u.reg_estado = n.fecha_pago ? 'hecha' : 'pendiente';
+    let q = sb.from(TAR_T).update(u).eq('id', t.id); Object.keys(upd).forEach(c => { q = q.is(c, null); });   // si alguien lo marcó mientras tanto, no se pisa
+    const { data, error } = await q.select();
+    if (error || !data || !data.length) { fallas.push(t.titulo + ' (' + tarMesNom(t.periodo) + '): ' + ((error && error.message) || 'sin permiso o ya marcada')); continue; }
+    TAR.lista[TAR.lista.indexOf(t)] = data[0]; ok++;
+    const texto = 'Automático · Informe OC del ' + fmtCorta(TAR.ociFecha) + ': ' + [upd.fecha_registro ? 'Registrada' : '', upd.fecha_pago ? 'Pagada' : ''].filter(Boolean).join(' y ')
+      + ' — ' + tarTangoDetalle(ev) + ' (entrega ' + ev.mes.slice(5) + '/' + ev.mes.slice(0, 4) + '; marcado por ' + tarNom(SP.uid) + ').';
+    const r = await sb.from(TAR_COM_T).insert({ tarea_id: t.id, texto, autor: SP.uid }).select();
+    if (!r.error && r.data) TAR.com.push(r.data[0]);
+  }
+  return { ok, fallas };
+}
+// Aviso arriba de Proveedores (Todas las tareas)
+function tarTangoAviso(){
+  if (!tarTangoCols()) return '';
+  if (!TAR.fijas.some(f => tarTangoCod(f.tango_proveedor))) return TAR.sup ? '<div class="box" style="margin-bottom:14px">Para tildar Registrada / Pagada con el Informe OC de Tango, cargá el <b>código de Tango</b> de cada proveedor en Tareas fijas → Editar.</div>' : '';
+  if (TAR.errOci) return '<div class="box" style="margin-bottom:14px;border-color:#e3c48c;background:#fbf4e6">⚠ Informe OC de Tango: ' + esc(TAR.errOci) + '</div>';
+  const n = tarTangoPropuestas().length;
+  return '<div class="box" style="margin-bottom:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap' + (n ? ';border-color:#8fb3d9;background:#eef4fb' : '') + '">'
+    + '<span>Informe OC de Tango del <b>' + (TAR.ociFecha ? fmtCorta(TAR.ociFecha) : '—') + '</b> (se sube en Compras ↔ Finanzas): '
+    + (n ? '<b>' + n + '</b> tarea(s) para marcar como Registrada / Pagada.' : 'no hay tareas para marcar.') + '</span>'
+    + '<button class="btn ' + (n ? '' : 'ghost ') + 'sm" id="tr-tango" style="margin-left:auto">Ver cruce con Tango</button></div>';
+}
+function tarTangoModal(){
+  const props = tarTangoPropuestas(), ids = new Set(props.map(p => p.t.id));
+  const filas = TAR.lista.filter(t => tarCat(t) === 'prov' && t.periodo && tarTangoFija(t))
+    .sort((a, b) => String(b.periodo).localeCompare(a.periodo) || String(a.titulo).localeCompare(b.titulo, 'es'));
+  const paso = (t, c) => t[c] ? '✓ ' + fmtCorta(t[c]) : '<span class="muted">—</span>';
+  const tr = t => { const ev = tarTangoEval(t), p = props.find(x => x.t.id === t.id);
+    return '<tr' + (ids.has(t.id) ? ' style="background:#eef4fb"' : '') + '><td><b>' + esc(t.titulo) + '</b></td><td>' + esc(tarMesNom(t.periodo)) + '</td>'
+      + '<td>' + ev.mes.slice(5) + '/' + ev.mes.slice(0, 4) + '</td><td class="wrap" style="max-width:380px;font-size:11.5px">' + esc(tarTangoDetalle(ev) || '—') + '</td>'
+      + '<td><span class="badge ' + ev.cls + '">' + esc(ev.txt) + '</span></td><td>' + paso(t, 'fecha_registro') + '</td><td>' + paso(t, 'fecha_pago') + '</td>'
+      + '<td>' + (p ? '<b>' + [p.upd.fecha_registro ? 'Registrada' : '', p.upd.fecha_pago ? 'Pagada' : ''].filter(Boolean).join(' + ') + '</b>' : '<span class="muted">—</span>') + '</td></tr>'; };
+  abrirModal('Proveedores · cruce con el Informe OC del ' + fmtCorta(TAR.ociFecha),
+    '<div class="muted" style="font-size:12.5px;margin-bottom:8px">Para cada tarea se buscan los renglones de la OC del proveedor con <b>plan de entrega</b> en el mes indicado (según la plantilla). '
+    + 'Con factura en todos → <b>Registrada</b>; con todas las facturas CANCELADO / CONTADO / PAGADO → <b>Pagada</b>. Se pone la <b>fecha del reporte</b> (' + fmtCorta(TAR.ociFecha) + ') y queda un comentario en la tarea. '
+    + 'Solo se completan pasos vacíos: lo cargado a mano no se toca. Si el mes no coincide, corregí «Mes del renglón» en Tareas fijas → Editar.</div>'
+    + '<div class="tbl-hscroll" style="max-height:60vh"><table class="grid"><thead><tr><th>Tarea</th><th>Mes</th><th>Entrega buscada</th><th>Tango (OC · renglón · factura)</th><th>Resultado</th><th>Registrada</th><th>Pagada</th><th>Se marca</th></tr></thead><tbody>'
+    + (filas.map(tr).join('') || '<tr><td colspan="8" class="muted">No hay tareas de proveedores con código de Tango.</td></tr>') + '</tbody></table></div><div class="err" id="tt-err"></div>',
+    '<button class="btn ghost" id="tt-no">Cerrar</button>' + (props.length ? '<button class="btn" id="tt-ok">Marcar ' + props.length + ' tarea(s)</button>' : ''), 'wide');
+  const $ = i => document.getElementById(i);
+  $('tt-no').addEventListener('click', cerrarModal);
+  if ($('tt-ok')) $('tt-ok').addEventListener('click', async () => {
+    $('tt-ok').disabled = true; $('tt-ok').textContent = 'Marcando…';
+    const { ok, fallas } = await tarTangoAplicar(props);
+    if (fallas.length) { $('tt-err').innerHTML = 'Marcadas: ' + ok + '. No se pudieron marcar:<br>' + fallas.map(esc).join('<br>'); $('tt-ok').remove(); tarRender(); return; }
+    cerrarModal(); toast(ok + ' tarea(s) marcada(s) con el Informe OC del ' + fmtCorta(TAR.ociFecha)); tarRender();
+  });
+}
 // etiqueta corta para tablas cuando se cumplió fuera de término
 const tarTardeTag = t => tarAv(t) === 'tarde' ? ' <span class="badge b-ambar" style="padding:1px 6px" title="Cumplida el ' + fmtCorta(tarFechaCumplida(t)) + ', vencía el ' + fmtCorta(t.vencimiento) + '">tarde</span>' : '';
 // Resumen corto para tablas: "Presentado 05/10 · Pagado — · Registrado —"
@@ -595,6 +712,12 @@ function tarRenderLista(tabs){
     const iEst = cols.findIndex(c => c.id === 'est');
     cols[iEst] = { id:'est', t:'Situación', v:t => impSituacion(t)[0].replace(/ · .*/, ''), td:t => { const [l, c] = impSituacion(t); return '<span class="badge ' + c + '">' + esc(l) + '</span>'; } };
   }
+  // Proveedores: qué dice el Informe OC de Tango para cada tarea (si el proveedor tiene código en la plantilla)
+  if (TAR.cat === 'prov' && TAR.oci && TAR.oci.length) {
+    const iEst = cols.findIndex(c => c.id === 'est');
+    cols.splice(iEst + 1, 0, { id:'tango', t:'Informe OC (Tango)', v:t => { const ev = tarTangoEval(t); return ev ? ev.txt : '(sin código)'; },
+      td:t => { const ev = tarTangoEval(t); return ev ? '<span class="badge ' + ev.cls + '" title="' + esc(tarTangoDetalle(ev) || 'Entrega ' + ev.mes) + '">' + esc(ev.txt) + '</span>' : '<span class="muted">—</span>'; } });
+  }
   TABLAS.tar = { cols, base: () => filas };
   const f = tablaFiltrar('tar', cols, filas, t => [t.titulo, t.descripcion, tarNom(t.asignado_por), tarNom(t.asignado_a), tarNom(tarResp(t))].join(' '));
   // una tarjeta por categoría (abiertas / vencidas según "Ver"); clic = ir a esa pestaña
@@ -604,6 +727,7 @@ function tarRenderLista(tabs){
   const sel = (id, ops, v) => '<select class="tc-in" style="width:auto;text-align:left" id="' + id + '">' + ops.map(([k, l]) => '<option value="' + k + '"' + (v === k ? ' selected' : '') + '>' + l + '</option>').join('') + '</select>';
   $main.innerHTML = tabs + '<div class="kpi-grid">' + TAR_CATS.map(kpi).join('') + '</div>'
     + '<div class="mtabs" style="margin:4px 0 14px">' + TAR_CATS.map(tab).join('') + '</div>'
+    + (TAR.cat === 'prov' ? tarTangoAviso() : '')
     + '<div class="card">' + cardH(TAR_CATS.find(c => c[0] === TAR.cat)[1], TAR.cat === 'varias' ? 'Tareas puntuales (no se repiten) y las agregadas a mano a un mes.' : 'Tareas generadas cada mes desde la plantilla.')
     + '<div class="tools" style="padding-bottom:0"><span style="font-size:12px;color:var(--muted)">Ver</span>' + sel('tr-ver', TAR_VER, TAR.vista)
     + '<span style="font-size:12px;color:var(--muted);margin-left:8px">Mostrar</span>' + sel('tr-est', [['abiertas','Abiertas (pendientes y en curso)'], ['hechas','Hechas'], ['todas','Todas']], TAR.estado)
@@ -615,6 +739,7 @@ function tarRenderLista(tabs){
   document.getElementById('tr-ver').addEventListener('change', e => { TAR.vista = e.target.value; tarRender(); });
   $main.querySelectorAll('[data-tr-cat]').forEach(b => b.addEventListener('click', () => { TAR.cat = b.dataset.trCat; tarRender(); }));
   $main.querySelectorAll('input[data-imp-f]').forEach(inp => inp.addEventListener('change', () => impGuardarFecha(inp)));
+  const bTango = document.getElementById('tr-tango'); if (bTango) bTango.addEventListener('click', tarTangoModal);
   $main.querySelectorAll('[data-tr-ver]').forEach(b => b.addEventListener('click', () => tarDetalle(+b.dataset.trVer)));
 }
 /* ---------- Tareas fijas mensuales (sql/2026-10_tareas_fijas.sql) ----------
@@ -1080,7 +1205,11 @@ function tarRenderAyuda(tabs){
       + '<li>Para corregirla después: «Abrir» la tarea → «Cumplido el».</li></ul>'
       + '<h4>Impuestos</h4><ul><li>Tres pasos con fecha: <b>Presentado</b> (DDJJ presentada / VEP generado), <b>Pagado</b> y <b>Registrado</b> (registro contable). Se cargan desde Todas las tareas → Impuestos (columnas) o al abrir la tarea («Marcar … hoy»).</li>'
       + '<li>Queda cumplida cuando están los tres; con alguno, «En gestión».</li></ul>'
-      + '<h4>Proveedores</h4><ul><li>Dos pasos con fecha: <b>Registrada</b> y <b>Pagada</b>, al abrir la tarea.</li></ul>'
+      + '<h4>Proveedores</h4><ul><li>Dos pasos con fecha: <b>Registrada</b> y <b>Pagada</b>, al abrir la tarea.</li>'
+      + '<li><b>Desde el Informe OC de Tango</b> (el que se sube en Compras ↔ Finanzas): en Todas las tareas → Proveedores, el aviso «Informe OC de Tango del …» dice cuántas tareas se pueden marcar. «<b>Ver cruce con Tango</b>» muestra, por tarea, qué renglón de la OC se buscó, la factura y su estado; «<b>Marcar n tarea(s)</b>» las completa.</li>'
+      + '<li>Regla: se buscan los renglones de la OC del proveedor con <b>plan de entrega</b> en el mes que corresponde a la tarea (sin anulados ni cerrados). Con factura en todos → <b>Registrada</b>; con todas las facturas CANCELADO, CONTADO o PAGADO → <b>Pagada</b>.</li>'
+      + '<li>Se pone la <b>fecha del reporte</b> (no la del pago real): si el informe se sube tarde, la tarea puede quedar «tarde». Queda un comentario «Automático · Informe OC del …» con la OC, el renglón y la factura.</li>'
+      + '<li>Solo completa pasos <b>vacíos</b>: una fecha cargada a mano no se toca. Para que funcione, el proveedor tiene que tener su código de Tango en la plantilla (ver «Plantilla»).</li></ul>'
       + '<div class="nota">⚠ <b>Fechas cargadas a mano.</b> Siempre se propone la fecha del día. Si se pone otra, la app avisa y deja un comentario automático en la tarea («⚠ Fecha distinta a la del día … cargado el … por …»), para poder auditarlo. Se cuenta la fecha cargada.</div>'
       + '<h4>A tiempo o fuera de término</h4><ul><li>A tiempo = la fecha de cumplimiento es igual o anterior al vencimiento. En impuestos: presentado y pagado hasta el vto, y registrado hasta vto + 2 hábiles.</li>'
       + '<li>En las tablas, «tarde» indica que se cumplió fuera de término.</li></ul>')
@@ -1088,7 +1217,7 @@ function tarRenderAyuda(tabs){
       + '<li>Arriba, el tipo (con la cantidad): <b>Cierre de mes</b>, <b>Impuestos</b>, <b>Proveedores</b> y <b>Tareas varias</b>.</li>'
       + '<li><b>Ver</b>: Todas · <b>Las mías</b> (asignadas a mí, de las que soy responsable o que pago) · <b>Creadas por mí</b> · <b>Delegadas</b> (soy responsable pero las hace otra persona).</li>'
       + '<li><b>Estado</b>: <b>Abiertas</b> (pendientes y en gestión) · <b>Hechas</b> · <b>Todas</b>.</li>'
-      + '<li>Columnas: Tarea, Asignada por, Asignada a, Responsable («la misma» si es quien la hace), Fecha, Mes, Vence (en rojo y «vencida» si pasó), Estado (con «tarde» si se cumplió fuera de término) y «Abrir».</li>'
+      + '<li>Columnas: Tarea, Asignada por, Asignada a, Responsable («la misma» si es quien la hace), Fecha, Mes, Vence (en rojo y «vencida» si pasó), Estado (con «tarde» si se cumplió fuera de término) y «Abrir». En <b>Proveedores</b>, además, «Informe OC (Tango)»: factura pagada · factura pendiente de pago · renglón sin factura · sin renglón ese mes (pasando el mouse se ve la OC y la factura).</li>'
       + '<li>Estados: <span class="badge b-ambar">Pendiente</span> → <span class="badge b-azul">En gestión</span> → <span class="badge b-verde">Cumplido</span>. En impuestos y proveedores el cumplido se llama «Registrado» o «Pagado» según el paso.</li></ul>')
     + sec('Crear una tarea puntual', '<p>Para algo que no se repite todos los meses (si se repite, va en Tareas fijas).</p><ol>'
       + '<li>«Nueva tarea puntual» (arriba a la derecha; lo ve quien tiene permiso de <b>Editar</b> en Tareas).</li>'
@@ -1112,7 +1241,9 @@ function tarRenderAyuda(tabs){
       + '<li>Cambiar en la hoja «Plantilla»: responsable (mail), tipo (Día / Hábil), día, mes (Siguiente / Mismo), activa (Sí / No), detalle, orden.</li>'
       + '<li><b>No tocar la columna ID</b> (une cada fila con su tarea). Para una tarea nueva, una fila con el ID vacío.</li>'
       + '<li><b>Importar Excel</b>: antes de aplicar muestra qué cambia, las nuevas y los errores (las filas con error no se aplican). Recién se aplica al confirmar.</li>'
-      + '<li>Las filas que se borren del Excel <b>no</b> se borran de la plantilla: para dejar de generar una tarea, Activa = No.</li></ol>')
+      + '<li>Las filas que se borren del Excel <b>no</b> se borran de la plantilla: para dejar de generar una tarea, Activa = No.</li></ol>'
+      + '<h4>Proveedores: datos de Tango</h4><ul><li>Se cargan con «Editar» en cada tarea de la lista Proveedores (no van en el Excel): <b>Código de proveedor en Tango</b> (ej. OSDIPP); <b>OC</b>, opcional, cuando un mismo proveedor tiene más de una tarea (ej. OSDE Gerencia y OSDE Administración, cada una con su OC); y <b>Mes del renglón</b>: qué renglón de la OC abierta corresponde a la tarea según su plan de entrega (mismo mes, mes siguiente o anterior).</li>'
+      + '<li>La columna «Tango» de la plantilla muestra lo cargado. Si el cruce marca el mes equivocado, se corrige «Mes del renglón».</li></ul>')
     + sec('Índice mensual', '<ul>'
       + '<li>Al cerrar cada mes se guarda una foto: tareas a tiempo, fuera de término, sin cumplir al cierre y con fecha cargada a mano. Esa foto no cambia después.</li>'
       + '<li>El mes abierto se ve en vivo (marcado con *). Se puede ver total, por lista o por responsable, y exportar a Excel.</li>'
@@ -1159,6 +1290,9 @@ function tarRenderFijas(tabs){
     { id:'resp', t:'Responsable', v:f => f.responsable ? tarNom(f.responsable) : '(sin asignar)', td:f => selU(f, 'responsable', '', !f.responsable) },
     { id:'vto', t:'Vencimiento', s:f => f[tarVtoCampos(f)[0]] || 99, td:vtoTd },
     { id:'ej', t:'Vence (' + tarCierreNom(pej).replace('Cierre ', 'cierre ') + ')', s:f => { const [d, t, m] = tarVtoCampos(f); return tarVence(pej, f[d], f[t], f[m]) || '9999'; }, td:ejTd },
+    ...(tarTangoCols() ? [{ id:'tango', t:'Tango', v:f => tarTangoCod(f.tango_proveedor) || '—',
+      td:f => tarTangoCod(f.tango_proveedor) ? '<b>' + esc(tarTangoCod(f.tango_proveedor)) + '</b>' + (f.tango_oc ? '<div class="muted" style="font-size:11px">OC ' + esc(f.tango_oc) + '</div>' : '')
+        + '<div class="muted" style="font-size:11px">renglón: ' + esc(((TAR_DESF.find(d => d[0] === (+f.tango_desfase || 0)) || [0, ''])[1]).toLowerCase()) + '</div>' : '<span class="muted">—</span>' }] : []),
     { id:'act', t:'Activa', v:f => f.activa ? 'Sí' : 'No', td:f => ed ? '<input type="checkbox"' + (f.activa ? ' checked' : '') + ' data-tfx="' + f.id + '|activa">' : (f.activa ? 'Sí' : 'No') },
     { id:'ord', t:'Orden', td:f => ed ? '<span class="tet"><button class="iconbtn" title="Subir" data-tf-mov="' + f.id + '|-1">▲</button><button class="iconbtn" title="Bajar" data-tf-mov="' + f.id + '|1">▼</button></span>' : '' },
     { id:'acc', t:'', td:f => ed ? '<button class="btn ghost sm" data-tf-ed="' + f.id + '">Editar</button>' : '' },
@@ -1262,6 +1396,10 @@ function tarFijaForm(id){
       .map(([i, k, l]) => '<label style="font-weight:400;display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="' + i + '"' + (c[k] === false || (k === 'req_presentacion' && c[k] == null) ? '' : ' checked') + '> ' + l + '</label>').join('') + '</div></div></div>'
     + '<div class="frow c3">' + selF('fx-tipo', 'Vencimiento de la tarea *', [['dia', 'Día fijo'], ['habil', 'Día hábil n°']], c.tipo_vence || 'dia')
     + inp('fx-dia', 'Día / n° de día hábil *', c.dia_vence, ' type="number" min="1" max="31"') + selF('fx-mes', 'Mes', [[1, 'Mes siguiente al cierre'], [0, 'Mismo mes del cierre']], c.mes_vence == null ? 1 : c.mes_vence) + '</div>'
+    + (tarTangoCols() ? '<div id="fx-tango"><div class="frow c3">' + inp('fx-tcod', 'Código en Tango', c.tango_proveedor, ' placeholder="Ej. OSDIPP" style="text-transform:uppercase"')
+      + inp('fx-toc', 'OC (opcional)', c.tango_oc, ' placeholder="Ej. 74 (varias: 62,63)"')
+      + selF('fx-tdes', 'Mes del renglón', TAR_DESF, c.tango_desfase || 0) + '</div>'
+      + '<div class="muted" style="font-size:11.5px;margin:-4px 0 10px"><b>Datos de Tango (Proveedores).</b> Con el código, Registrada / Pagada se pueden marcar desde el Informe OC (Todas las tareas → Proveedores → «Ver cruce con Tango»). «OC»: solo si el proveedor tiene más de una tarea. «Mes del renglón» (plan de entrega de la OC): para la tarea de noviembre, «Mes siguiente» busca el renglón con entrega en diciembre.</div></div>' : '')
     + '<div class="frow c3">' + inp('fx-orden', 'Orden', c.orden != null ? c.orden : (Math.max(0, ...TAR.fijas.map(f => f.orden || 0)) + 1), ' type="number"')
     + '<div class="field"><label>Activa</label><label style="font-weight:400"><input type="checkbox" id="fx-act"' + (c.activa ? ' checked' : '') + '> se genera todos los meses</label></div></div>'
     + (!f0 && abierto ? '<label style="font-size:12.5px"><input type="checkbox" id="fx-sumar" checked> Agregarla también a ' + esc(tarMesNom(abierto)) + ' (mes abierto)</label>' : '')
@@ -1270,6 +1408,8 @@ function tarFijaForm(id){
   const $ = i => document.getElementById(i), v = i => $(i).value.trim();
   const regOn = () => { const on = !!$('fx-rtipo').value; ['fx-rdia', 'fx-rmes', 'fx-rresp'].forEach(i => { $(i).disabled = !on; }); if (!on) $('fx-rdia').value = ''; };
   $('fx-rtipo').addEventListener('change', regOn); regOn();
+  const tangoOn = () => { if ($('fx-tango')) $('fx-tango').style.display = /^proveedor/i.test(v('fx-lista')) ? '' : 'none'; };
+  $('fx-lista').addEventListener('input', tangoOn); tangoOn();
   $('fx-no').addEventListener('click', cerrarModal);
   if ($('fx-del')) $('fx-del').addEventListener('click', async () => {
     if (!confirm('¿Eliminar "' + f0.titulo + '" de la plantilla? Las tareas ya generadas (meses anteriores y el abierto) quedan. Queda archivada en "Historial y eliminadas".')) return;
@@ -1290,6 +1430,7 @@ function tarFijaForm(id){
       dia_registro: rdia, responsable_registro: rdia ? (v('fx-rresp') || null) : null,
       tipo_vence: esImpF ? (v('fx-rtipo') || 'dia') : v('fx-tipo'), mes_vence: esImpF ? +v('fx-rmes') : +v('fx-mes'), tipo_registro: v('fx-rtipo') || 'dia', mes_registro: +v('fx-rmes'),
       req_presentacion: $('fx-rq-p').checked, req_pago: $('fx-rq-g').checked, req_registro: $('fx-rq-r').checked };
+    if ($('fx-tcod') && /^proveedor/i.test(v('fx-lista'))) Object.assign(fila, { tango_proveedor: tarTangoCod(v('fx-tcod')) || null, tango_oc: v('fx-toc').replace(/\s+/g, '') || null, tango_desfase: +v('fx-tdes') || 0 });
     $('fx-ok').disabled = true;
     try {
       const q = f0 ? sb.from(TAR_FIJ_T).update(fila).eq('id', f0.id).select() : sb.from(TAR_FIJ_T).insert(fila).select();
@@ -1302,6 +1443,7 @@ function tarFijaForm(id){
         extra = r.error ? ' · ⚠ no se agregó al mes: ' + r.error.message : ' · ' + r.data + ' tarea(s) agregada(s) a ' + tarMesNom(abierto);
         if (!r.error) { TAR.cargado = false; await tarCargar(); }
       }
+      if ('tango_proveedor' in fila) await tarCargarTango();
       cerrarModal(); toast('Tarea fija guardada' + extra); tarRender();
     } catch (e) { $('fx-err').textContent = 'Error: ' + (e.message || e); $('fx-ok').disabled = false; }
   });
@@ -1309,7 +1451,7 @@ function tarFijaForm(id){
 /* ---------- Historial y eliminadas (sql/2026-10_tareas_historial.sql): solo supervisión ----------
    La base registra cada modificación o eliminación de tareas y de tareas fijas; las eliminadas se pueden restaurar. */
 const TAR_HCAMPOS = { titulo:'Título', descripcion:'Descripción', lista:'Lista', asignado_a:'Asignada a', responsable:'Responsable', asignado_por:'Asignada por',
-  fecha:'Fecha', vencimiento:'Vence', estado:'Estado', periodo:'Mes', dia_vence:'Vence el día', veces:'Veces / mes', orden:'Orden', activa:'Activa', fecha_pago:'Fecha de pago', fecha_registro:'Fecha de registro', fecha_cumplido:'Cumplido el', fecha_presentacion:'Fecha de presentación', req_presentacion:'Requiere presentación', req_pago:'Requiere pago', req_registro:'Requiere registro', reg_estado:'Estado del pago', reg_vencimiento:'Vto de pago', reg_responsable:'Quién paga', dia_registro:'Vto de pago: día', responsable_registro:'Quién paga' };
+  fecha:'Fecha', vencimiento:'Vence', estado:'Estado', periodo:'Mes', dia_vence:'Vence el día', veces:'Veces / mes', orden:'Orden', activa:'Activa', fecha_pago:'Fecha de pago', fecha_registro:'Fecha de registro', fecha_cumplido:'Cumplido el', fecha_presentacion:'Fecha de presentación', req_presentacion:'Requiere presentación', req_pago:'Requiere pago', req_registro:'Requiere registro', tango_proveedor:'Código Tango', tango_oc:'OC Tango', tango_desfase:'Mes del renglón (Tango)', reg_estado:'Estado del pago', reg_vencimiento:'Vto de pago', reg_responsable:'Quién paga', dia_registro:'Vto de pago: día', responsable_registro:'Quién paga' };
 function tarHVal(k, v){
   if (v == null || v === '') return '—';
   if (['asignado_a','responsable','asignado_por','reg_responsable','responsable_registro'].includes(k)) return tarNom(v);
